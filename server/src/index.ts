@@ -17,7 +17,9 @@ import {
   terminateSessionRuntime, sessionAllowedDirs, setSessionAllowedDirs, copilotModelArgs, modelSettingsError,
   sessionCli, isSessionCli, isCliLocked,
 } from './nodes/sessions/sessions';
-import { claudeConversationExists, claudeHistorySignature, isClaudeTurnRunning } from './cli/claude-history';
+import { claudeConversationExists, claudeHistorySignature, isClaudeTurnRunning, readClaudeChatMessages } from './cli/claude-history';
+import { cliDefaults } from './cli/cli-defaults';
+import { projectFolderNote } from './cli/claude-run';
 import { CLAUDE_REMOTE_UNSUPPORTED, CLI_LOCKED } from './cli/cli-support';
 import { getAllAgents, createAgent, updateAgent, mergeAgents, deleteAgent, isMergeError, getSessionIdsUsingAgent } from './agents/agents';
 import {
@@ -800,6 +802,11 @@ app.get('/api/events', (req, res) => {
   req.on('close', () => eventClients.delete(res));
 });
 
+app.get('/api/cli-defaults', (_req, res) => {
+  const { cli, claudeModel } = cliDefaults();
+  res.json({ cli, claudeModel });
+});
+
 // Sessions
 app.get('/api/sessions', (_req, res) => {
   // Scheduled agents' identities are shown as the agents' cards.
@@ -836,7 +843,8 @@ app.post('/api/sessions', (req, res) => {
     tabId,
     permissionMode: permission_mode,
     noAskUser: no_ask_user === 1,
-    cli,
+    // Claude Code runs on this computer only, so a remote session never gets it by default.
+    cli: cli ?? (typeof machine_id === 'string' ? 'copilot' : undefined),
   });
   if (typeof machine_id === 'string') {
     setSessionMachine(session.id, machine_id);
@@ -4338,13 +4346,14 @@ function spawnNewTerminal(sessionId: string, sessionName: string, res: any, firs
       conversationId = randomUUID();
       linkTerminalConversation(sessionId, conversationId);
     }
+    const folderNote = projectFolderNote(launchPermissions.allowedPaths);
     const claudeOptions = {
       agentSlug,
       conversationId,
       resume: claudeConversationExists(conversationId),
       permissions: launchPermissions,
       pluginDirs: plugins.dirs,
-      modelArgs: claudeModelArgs(session),
+      modelArgs: [...claudeModelArgs(session), ...(folderNote ? ['--append-system-prompt', folderNote] : [])],
     };
     if (process.platform === 'win32') {
       spawnWindowsTerminal(sessionId, sessionName, workspaceDir,
@@ -4588,14 +4597,15 @@ app.get('/api/sessions/:id/chat', async (req, res, next) => {
     const conversation = !selected
       ? { status: 'empty' as const, reason: null, messages: [], earlier: false }
       : sessionCli(session) === 'claude'
-        ? { status: 'unavailable' as const, reason: 'Chat history is shown for Copilot sessions only.', messages: [], earlier: false }
+        ? readClaudeChatMessages(selected)
         : await readChatMessages(selected);
     const turn = latestChatTurn(session.id);
     res.json({
       copilotSessionId: selected,
       ...conversation,
       ...chatRoute(session),
-      busy: !!runningTurnFor(session.id) || (!!selected && isSessionTurnRunning(selected)),
+      busy: !!runningTurnFor(session.id) || (!!selected && (sessionCli(session) === 'claude'
+        ? hasManagedTerminalRuntime(session) && isClaudeTurnRunning(selected) : isSessionTurnRunning(selected))),
       turn: turn && {
         id: turn.id, status: turn.status, error: turn.error, prompt: turn.prompt,
         started_at: turn.started_at, completed_at: turn.completed_at,

@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Bot, Loader2, Server, ShieldCheck, Terminal, X } from 'lucide-react';
-import { createSession, openTerminal, sendUserMessage } from '../../lib/api/api';
+import { createSession, fetchCliDefaults, openTerminal, sendUserMessage } from '../../lib/api/api';
 import { PERMISSION_OPTIONS } from '../../lib/sessions/sessionPermissions';
 import { useStore } from '../../lib/state/store';
 import { platformLabel } from '../panels/MachinesPanel';
@@ -27,6 +27,15 @@ export default function CreateSessionDialog({
   const openMachines = useStore((state) => state.openMachines);
   const [machineId, setMachineId] = useState('');
   const [cli, setCli] = useState<SessionCli>('copilot');
+  const cliTouched = useRef(false);
+  const chooseCli = (value: SessionCli) => {
+    setCli(value);
+    // Chatting from the panel runs in the background, where nobody can approve single actions.
+    if (value === 'claude') setPermissionMode((mode) => (mode === 'ask' ? 'assisted' : mode));
+  };
+  useEffect(() => {
+    fetchCliDefaults().then((defaults) => { if (!cliTouched.current) chooseCli(defaults.cli); }).catch(() => {});
+  }, []);
   const [firstPrompt, setFirstPrompt] = useState('');
   // Kept if the session was created but its terminal did not open, so a retry only opens the terminal.
   const [createdId, setCreatedId] = useState<string | null>(null);
@@ -65,7 +74,7 @@ export default function CreateSessionDialog({
           permissionMode,
           noAskUser,
           ...(machineId ? { machineId } : {}),
-          ...(cli !== 'copilot' ? { cli } : {}),
+          cli,
         })).id;
         setCreatedId(id);
       }
@@ -111,7 +120,7 @@ export default function CreateSessionDialog({
               Create session
             </h2>
             <p className="mt-0.5 text-[11px] text-canvas-muted">
-              Choose how independently Copilot works and what this session may access.
+              Choose how independently the agent works and what this session may access.
             </p>
           </div>
           <button
@@ -162,7 +171,7 @@ export default function CreateSessionDialog({
                       value={option.value}
                       checked={cli === option.value}
                       disabled={unavailable}
-                      onChange={() => setCli(option.value)}
+                      onChange={() => { cliTouched.current = true; chooseCli(option.value); }}
                       className="sr-only"
                     />
                     <span className="text-xs font-medium text-canvas-text">{option.label}</span>

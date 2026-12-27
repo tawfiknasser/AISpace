@@ -1,11 +1,11 @@
 import type { SessionCli } from '../../types';
 
 export const SESSION_CLI_OPTIONS: { value: SessionCli; label: string; description: string }[] = [
-  { value: 'copilot', label: 'GitHub Copilot CLI', description: 'The default. Works everywhere in AI Space.' },
+  { value: 'copilot', label: 'GitHub Copilot CLI', description: 'Also runs on other connected computers.' },
   {
     value: 'claude',
     label: 'Claude Code',
-    description: 'Runs on this computer. Install it and sign in first. No background messages or flows yet.',
+    description: 'Runs on this computer. Install it and sign in first.',
   },
 ];
 

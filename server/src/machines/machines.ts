@@ -444,6 +444,8 @@ export interface CopilotLaunch {
   args: string[];
   cwd: string;
   env: NodeJS.ProcessEnv;
+  /** Which CLI `args` are for; Copilot when missing. Claude runs on this computer only. */
+  cli?: 'copilot' | 'claude';
 }
 
 /**
@@ -455,8 +457,9 @@ export function launchCopilot(launch: CopilotLaunch): CopilotChild {
   if (!machineId) {
     // Tells the session's message listener not to start: this run must end.
     const env = { ...launch.env, AI_SPACE_BACKGROUND: '1' };
-    return spawn('copilot', launch.args, { cwd: launch.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    return spawn(launch.cli ?? 'copilot', launch.args, { cwd: launch.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   }
+  if (launch.cli === 'claude') throw new MachineError(CLAUDE_REMOTE_UNSUPPORTED, 400);
   return startRemoteJob(machineId, launch.sessionId!, launch.args, launch.cwd) as unknown as CopilotChild;
 }
 

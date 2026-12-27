@@ -29,13 +29,13 @@ const located = new Map<string, string>();
 const misses = new Map<string, number>();
 
 /** Path of a Claude conversation transcript, or null when Claude has not saved it yet. */
-export function findClaudeTranscript(conversationId: string | null | undefined): string | null {
+export function findClaudeTranscript(conversationId: string | null | undefined, recheck = false): string | null {
   if (!conversationId || !UUID.test(conversationId)) return null;
   const known = located.get(conversationId);
   if (known && fs.existsSync(known)) return known;
   located.delete(conversationId);
   const missedAt = misses.get(conversationId);
-  if (missedAt !== undefined && Date.now() - missedAt < MISS_RETRY_MS) return null;
+  if (!recheck && missedAt !== undefined && Date.now() - missedAt < MISS_RETRY_MS) return null;
   const projects = path.join(claudeConfigDir(), 'projects');
   let folders: string[] = [];
   try { folders = fs.readdirSync(projects); } catch { /* Claude has not saved anything yet */ }
@@ -51,8 +51,9 @@ export function findClaudeTranscript(conversationId: string | null | undefined):
   return null;
 }
 
-export function claudeConversationExists(conversationId: string | null | undefined): boolean {
-  return findClaudeTranscript(conversationId) !== null;
+/** `recheck` skips the short memory of a missing file, for callers about to start or resume the conversation. */
+export function claudeConversationExists(conversationId: string | null | undefined, recheck = false): boolean {
+  return findClaudeTranscript(conversationId, recheck) !== null;
 }
 
 export interface ClaudeTurn {
@@ -219,6 +220,23 @@ export function isClaudeTurnRunning(conversationId: string | null | undefined): 
   if (!conversationId || !UUID.test(conversationId)) return false;
   const entry = load(conversationId);
   return !!entry && isWorking(entry.last, entry.hasTurn, entry.modifiedMs, Date.now());
+}
+
+/** The conversation as chat messages, oldest first, including the reply being written now. */
+export function readClaudeChatMessages(conversationId: string, limit = 80) {
+  const store = claudeHistoryStore(conversationId);
+  const turns = (store?.prepare('SELECT * FROM turns ORDER BY turn_index').all() ?? []) as ClaudeTurn[];
+  const all = turns.flatMap((turn) => (['user', 'assistant'] as const).flatMap((role) => {
+    const content = role === 'user' ? turn.user_message : turn.assistant_response;
+    return content?.trim() ? [{
+      id: `${conversationId}:${turn.turn_index}:${role}`, role, content,
+      timestamp: turn.timestamp, state: 'recorded' as const, truncated: false,
+    }] : [];
+  }));
+  const messages = all.slice(-limit);
+  return {
+    status: messages.length ? 'available' as const : 'empty' as const, reason: null, messages, earlier: all.length > messages.length,
+  };
 }
 
 /** Changes whenever one of these Claude conversations is written. */

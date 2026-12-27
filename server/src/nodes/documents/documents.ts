@@ -100,6 +100,7 @@ export function createDocument(value: unknown): MarkdownDocument {
   return getDb().transaction(() => {
     const session = createSession({
       name, tabId: input.tabId as string | undefined, posX: input.posX as number | undefined, posY: input.posY as number | undefined,
+      cli: 'copilot',
     });
     getDb().prepare("UPDATE sessions SET kind = 'document' WHERE id = ?").run(session.id);
     const now = new Date().toISOString();

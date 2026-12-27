@@ -1,4 +1,4 @@
-import { CLAUDE_FLOW_UNSUPPORTED } from '../cli/cli-support';
+import { buildClaudeBackgroundArgs } from '../cli/claude-run';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -12,7 +12,7 @@ import {
   type SessionWithAgents,
 } from '../nodes/sessions/sessions';
 import { getPrimaryAgentSlug, getWorkspaceDir } from '../nodes/sessions/session-workspace';
-import { buildCopilotPermissionArgs, buildCopilotPluginArgs } from '../nodes/sessions/terminal-status';
+import { claudeModelArgs, buildCopilotPermissionArgs, buildCopilotPluginArgs } from '../nodes/sessions/terminal-status';
 import { resolveSessionPluginLaunch } from '../instructions/plugins';
 import { dataRoot } from '../db/data-root';
 
@@ -1127,18 +1127,24 @@ export function buildAgentFlowCopilotArgs(
   session: Pick<
     SessionWithAgents,
     'kind' | 'name' | 'copilot_app_managed' | 'permission_mode' | 'no_ask_user' | 'allowed_dirs' | 'machine_id' | 'cli'
-  >,
+  > & Partial<Pick<SessionWithAgents, 'model' | 'reasoning_effort'>>,
   prompt: string,
   agentSlug?: string | null,
   pluginDirs: readonly string[] = []
 ): string[] {
   if (session.kind === 'document') throw new Error('Markdown documents cannot run as agent-flow sessions');
-  if (session.cli === 'claude') throw new Error(CLAUDE_FLOW_UNSUPPORTED);
   if (session.copilot_app_managed === 1) {
     throw new Error(
       `"${session.name}" is externally managed by GitHub Copilot, so AI Space cannot enforce ` +
       'its permission policy for an unattended flow. Use a CLI-managed session for this node.'
     );
+  }
+  if (session.cli === 'claude') {
+    return buildClaudeBackgroundArgs({
+      prompt, conversationId: null, agentSlug, pluginDirs, output: 'text',
+      modelArgs: claudeModelArgs(session),
+      permissions: { mode: session.permission_mode, noAskUser: session.no_ask_user === 1, allowedPaths: sessionAllowedDirs(session) },
+    });
   }
   const args = [
     '-p',
@@ -1300,6 +1306,7 @@ async function executeCopilotNode(
       'stderr'
     );
     const child = launchCopilot({
+      cli: session.cli,
       sessionId: session.id,
       args,
       cwd: workspaceDir,
@@ -1399,7 +1406,7 @@ async function executeCopilotNode(
         errorPath: errorTail ? errorPath : null,
         error: outcome === 'failed'
           ? sanitizeFlowText(errorTail).trim().slice(-2000) ||
-            (marker ? `Copilot exited with code ${code ?? 'unknown'}` : 'Copilot result marker was missing')
+            (marker ? `The agent exited with code ${code ?? 'unknown'}` : 'The FLOW_RESULT marker was missing')
           : null,
       });
     });

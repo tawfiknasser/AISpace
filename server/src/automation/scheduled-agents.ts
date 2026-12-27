@@ -6,9 +6,11 @@ import { Router } from 'express';
 import { v4 as uuid } from 'uuid';
 import { getDb } from '../db/db';
 import { launchCopilot } from '../machines/machines';
+import { buildClaudeBackgroundArgs, createClaudeOutputReader } from '../cli/claude-run';
+import { cliDefaults } from '../cli/cli-defaults';
 import { identitySessionId } from '../agents/agent-identity';
 import { getPluginSource, discoverPlugins } from '../instructions/plugins';
-import { buildCopilotPermissionArgs, buildCopilotPluginArgs } from '../nodes/sessions/terminal-status';
+import { claudeModelArgs, buildCopilotPermissionArgs, buildCopilotPluginArgs } from '../nodes/sessions/terminal-status';
 import type { PermissionMode } from '../nodes/sessions/sessions';
 import { dataRoot } from '../db/data-root';
 import { execOsascript } from '../system/mac-gui';
@@ -665,6 +667,8 @@ export function buildScheduledCopilotArgs(
 // ---------------------------------------------------------------------------
 
 export interface AgentExecution {
+  /** Which CLI `args` are for; Copilot when missing. */
+  cli?: 'copilot' | 'claude';
   /** Session whose machine runs this; omitted runs on this computer. */
   sessionId?: string;
   args: string[];
@@ -738,11 +742,11 @@ export function createAgentOutputReader(onActivity: (text: string) => void, onSe
   };
 }
 
-export const executeWithCopilot: AgentExecutor = ({ sessionId, args, cwd, env: extraEnv, signal, onActivity, onSession }) =>
+export const executeWithCopilot: AgentExecutor = ({ cli, sessionId, args, cwd, env: extraEnv, signal, onActivity, onSession }) =>
   new Promise<string>((resolve, reject) => {
     const { CLI_MANAGER_CAPABILITY_TOKEN: _capability, ...env } = process.env;
-    const child = launchCopilot({ sessionId: sessionId ?? null, args, cwd, env: { ...env, ...extraEnv } });
-    const reader = createAgentOutputReader(onActivity, onSession);
+    const child = launchCopilot({ cli, sessionId: sessionId ?? null, args, cwd, env: { ...env, ...extraEnv } });
+    const reader = (cli === 'claude' ? createClaudeOutputReader : createAgentOutputReader)(onActivity, onSession);
     let errors = '';
     let reason: string | null = null;
     let forceKill: ReturnType<typeof setTimeout> | undefined;
@@ -772,7 +776,7 @@ export const executeWithCopilot: AgentExecutor = ({ sessionId, args, cwd, env: e
       clearTimeout(forceKill);
       signal.removeEventListener('abort', abort);
       if (reason) return reject(new Error(reason));
-      if (spawnError) return reject(new Error(`Could not start Copilot: ${spawnError.message}`));
+      if (spawnError) return reject(new Error(`Could not start ${cli === 'claude' ? 'Claude Code' : 'Copilot'}: ${spawnError.message}`));
       try { resolve(reader.end()); }
       catch (error) {
         const detail = errors.trim() ? ` ${errors.trim().slice(-600)}` : '';
@@ -1015,11 +1019,22 @@ export function startRun(agentId: string, trigger: RunTrigger, followUp?: Follow
         });
       let identity: { env: Record<string, string>; dirs: string[] } | null = null;
       try { identity = options.identity?.(agentId) ?? null; } catch (caught) { console.error('[scheduled-agents] identity hook failed:', caught); }
-      const args = buildScheduledCopilotArgs(agent, prompt, resolvePluginDirs(parseJsonArray<string>(agent.plugin_keys)), {
-        dirs: identity?.dirs, urls: identity?.env.AI_SPACE_API ? [identity.env.AI_SPACE_API] : undefined,
-      });
-      if (conversation) args.push(`--session-id=${conversation}`);
+      const pluginDirs = resolvePluginDirs(parseJsonArray<string>(agent.plugin_keys));
+      const { cli } = cliDefaults();
+      let args: string[];
+      if (cli === 'claude') {
+        args = buildClaudeBackgroundArgs({
+          prompt, conversationId: conversation, pluginDirs, modelArgs: claudeModelArgs({ model: agent.model }),
+          permissions: { mode: agent.permission_mode, noAskUser: true, allowedPaths: identity?.dirs },
+        });
+      } else {
+        args = buildScheduledCopilotArgs(agent, prompt, pluginDirs, {
+          dirs: identity?.dirs, urls: identity?.env.AI_SPACE_API ? [identity.env.AI_SPACE_API] : undefined,
+        });
+        if (conversation) args.push(`--session-id=${conversation}`);
+      }
       const answer = await options.executor({
+        cli,
         args,
         cwd: workFolder,
         ...(identity ? { env: identity.env } : {}),

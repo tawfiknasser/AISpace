@@ -398,7 +398,7 @@ interface CaptainTurnRow extends Omit<CaptainTurn, 'steps'> { steps_json: string
 
 export interface CaptainRunHooks {
   execute: (run: {
-    sessionId: string; args: string[]; cwd: string; signal: AbortSignal;
+    cli?: 'copilot' | 'claude'; sessionId: string; args: string[]; cwd: string; signal: AbortSignal;
     onActivity: (text: string) => void; onSession: (copilotSessionId: string) => void;
   }) => Promise<string>;
   buildArgs: (session: SessionWithAgents, prompt: string, copilotSessionId: string) => string[];
@@ -491,6 +491,7 @@ export function askCaptainInPanel(session: SessionWithAgents, question: string):
       hooks.bindCopilotSession(session.id, id);
     };
     hooks.execute({
+      cli: session.cli,
       sessionId: session.id,
       args: hooks.buildArgs(session, captainPrompt(question), conversation),
       cwd: hooks.cwd(session.id),
