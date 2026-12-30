@@ -10,6 +10,7 @@ import { cardStyleValue } from './node-style';
 import { messagingChanged, setFunctionProvider } from '../teamwork/messaging';
 import { setSessionPluginDirProvider } from '../instructions/plugins';
 import { getWorkspaceDir } from './sessions/session-workspace';
+import { sessionCli } from '../cli/session-cli';
 import { CAPTAIN_TOOLS, CaptainError, callCaptainTool, captainTabId } from '../agents/captain';
 
 /**
@@ -538,8 +539,8 @@ export function functionsPluginDir(sessionId: string): string {
 }
 
 /**
- * Write (or remove) a small Copilot plugin in the session's workspace whose
- * only job is to point Copilot at this server's MCP endpoint. It is added to
+ * Write (or remove) a small plugin in the session's workspace whose only job is
+ * to point its CLI at this server's MCP endpoint. It is added to
  * every launch while the session has at least one function, and always for
  * a project's captain (its space tools live on the same server).
  */
@@ -562,7 +563,8 @@ export function syncFunctionsPlugin(sessionId: string): string | null {
         type: 'http',
         url: `${apiBase()}/api/agent/mcp`,
         headers: { 'X-CLI-Manager-Token': token },
-        tools: ['*'],
+        // Copilot wants its allowed tools listed; Claude skips a server with a key it does not know.
+        ...(sessionCli(getSession(sessionId)) === 'copilot' ? { tools: ['*'] } : {}),
       },
     },
   };

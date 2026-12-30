@@ -118,13 +118,22 @@ async function main() {
   // Claude reads CLAUDE.md and .claude/; Copilot sessions do not get them.
   const agents = [{ name: 'Coder', description: 'Writes "code"', role: 'primary', persona: 'You write code.' }];
   const ws = prepareSessionWorkspace(claude.id, 'Claude', agents, 'token', { cli: 'claude' });
-  assert.match(fs.readFileSync(path.join(ws, 'CLAUDE.md'), 'utf8'), /@\.github\/copilot-instructions\.md/);
+  assert.match(fs.readFileSync(path.join(ws, 'CLAUDE.md'), 'utf8'), /^@AGENTS\.md$/m);
   assert.match(fs.readFileSync(path.join(ws, '.claude', 'agents', 'coder.md'), 'utf8'), /^---\nname: coder\n/);
   assert.ok(fs.existsSync(path.join(ws, '.claude', 'skills', 'ai-space-messages', 'SKILL.md')));
   prepareSessionWorkspace(claude.id, 'Claude', agents, 'token', { cli: 'copilot' });
   assert.equal(fs.existsSync(path.join(ws, 'CLAUDE.md')), false);
   assert.equal(fs.existsSync(path.join(ws, '.claude', 'agents')), false);
   assert.equal(fs.existsSync(path.join(ws, '.claude', 'skills')), false);
+
+  // Claude Code refuses an MCP server entry that lists its tools, and says nothing.
+  const { createFunction, setFunctionLink, syncFunctionsPlugin } = require('../src/nodes/functions');
+  for (const session of [claude, copilot]) {
+    const fn = createFunction({ name: `For ${session.name}`, tabId: getSession(session.id).tab_id });
+    setFunctionLink(fn.id, session.id);
+    const plugin = JSON.parse(fs.readFileSync(path.join(syncFunctionsPlugin(session.id), '.mcp.json'), 'utf8'));
+    assert.deepEqual(plugin.mcpServers['ai-space'].tools, session === claude ? undefined : ['*']);
+  }
 
   // The CLI locks only once a conversation exists; for Claude that means a saved transcript.
   assert.equal(isCliLocked({ cli: 'copilot', copilot_session_id: null }), false);
