@@ -31,6 +31,8 @@ interface AgentLog {
   tail: TranscriptTail;
   calls: Map<string, AgentCall>;
   ends: Map<string, AgentEnd>;
+  /** What this agent handed to its caller; the call's own result then only says that it did. */
+  report: string | null;
 }
 
 interface AgentMeta {
@@ -50,7 +52,8 @@ function label(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
-function applyLine({ calls, ends }: AgentLog, line: string): void {
+function applyLine(log: AgentLog, line: string): void {
+  const { calls, ends } = log;
   if (!line.includes('"tool_use"') && !line.includes('"tool_result"') && !line.includes('<task-notification>')) return;
   const entry = parseTranscriptLine(line);
   const content = entry?.message?.content;
@@ -58,7 +61,9 @@ function applyLine({ calls, ends }: AgentLog, line: string): void {
   const at = label(entry.timestamp);
   if (entry.type === 'assistant') {
     for (const { type, id, name, input } of claudeBlocks(content)) {
-      if (type !== 'tool_use' || !id || !isClaudeAgentTool(name) || calls.has(id)) continue;
+      if (type !== 'tool_use' || !id) continue;
+      if (name === 'SubagentHandback') log.report = truncate(label(input?.message));
+      if (!isClaudeAgentTool(name) || calls.has(id)) continue;
       calls.set(id, {
         toolCallId: id, name: label(input?.name) ?? label(input?.description) ?? 'subagent',
         agentType: label(input?.subagent_type), background: input?.run_in_background === true, startedAt: at,
@@ -101,19 +106,19 @@ export function getClaudeSubagentSummary(conversationId: string): SubagentSummar
   const files = claudeSubagentFiles(transcript);
   const read = (file: string) => {
     let log = known.logs.get(file);
-    if (!log) known.logs.set(file, log = { tail: new TranscriptTail(), calls: new Map(), ends: new Map() });
+    if (!log) known.logs.set(file, log = { tail: new TranscriptTail(), calls: new Map(), ends: new Map(), report: null });
     const { tail, calls, ends } = log;
-    tail.read(file, (line) => applyLine(log, line), () => { calls.clear(); ends.clear(); });
+    tail.read(file, (line) => applyLine(log, line), () => { calls.clear(); ends.clear(); log.report = null; });
     return log;
   };
-  const byCall = new Map<string, { agentId: string; agentType: string | null; modifiedMs: number }>();
+  const byCall = new Map<string, { agentId: string; file: string; agentType: string | null; modifiedMs: number }>();
   const callOf = new Map<string, string>();
   for (const { agentId, file, modifiedMs } of files) {
     const meta = known.meta.get(agentId) ?? readMeta(file);
     if (!meta) continue;
     known.meta.set(agentId, meta);
     if (!meta.toolCallId) continue;
-    byCall.set(meta.toolCallId, { agentId, agentType: meta.agentType, modifiedMs });
+    byCall.set(meta.toolCallId, { agentId, file, agentType: meta.agentType, modifiedMs });
     callOf.set(agentId, meta.toolCallId);
   }
   const logs = [{ owner: null as string | null, log: read(transcript) }, ...files.map(({ agentId, file }) => ({ owner: agentId, log: read(file) }))];
@@ -133,7 +138,7 @@ export function getClaudeSubagentSummary(conversationId: string): SubagentSummar
       id: taskId(conversationId, call.toolCallId), sourceSessionId: conversationId, toolCallId: call.toolCallId,
       name: call.name, agentType: own?.agentType ?? call.agentType ?? 'unknown', mode: call.background ? 'background' : 'sync',
       status: running ? 'running' : end && !end.failed ? 'completed' : 'failed',
-      startedAt: call.startedAt, finishedAt: end?.at ?? null, resultPreview: end?.result ?? null,
+      startedAt: call.startedAt, finishedAt: end?.at ?? null, resultPreview: (end && own && known.logs.get(own.file)?.report) || (end?.result ?? null),
       ...(own ? { agentId: own.agentId } : {}),
       lineage: !owner ? { status: 'root', parentId: null, source: 'event' }
         : parentCall ? { status: 'linked', parentId: taskId(conversationId, parentCall), source: 'event', parentToolCallId: parentCall, parentAgentId: owner }

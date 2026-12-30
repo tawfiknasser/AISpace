@@ -195,7 +195,13 @@ const tests: Array<[string, () => Promise<void>]> = [
     c.add(notification('t3', 'completed', 'All done'));
     assert.equal(read().subagents.find((agent) => agent.toolCallId === 't3')!.resultPreview, 'All done');
 
-    c.add(assistant('m4', call('t4', 'Agent', {}), 'tool_use'));
+    // Newer versions hand the report over with a tool; the call's result only says so.
+    c.add(assistant('m4', call('t5', 'Agent', { description: 'Ping' }), 'tool_use'));
+    c.agent('a5', { toolUseId: 't5' }, assistant('n5', call('h1', 'SubagentHandback', { message: 'PONG' }), 'tool_use'));
+    c.add(user([result('t5', 'The report was delivered to you as a message.')]));
+    assert.equal(read().subagents.find((agent) => agent.toolCallId === 't5')!.resultPreview, 'PONG');
+
+    c.add(assistant('m5', call('t4', 'Agent', {}), 'tool_use'));
     assert.equal(states().t4, 'running');
     c.add(user('[Request interrupted by user for tool use]'));
     assert.equal(states().t4, 'failed');
