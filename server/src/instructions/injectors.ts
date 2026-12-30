@@ -6,7 +6,7 @@ import { getDb } from '../db/db';
  * sessions. A session can carry several, in order, each switched on or off.
  * A space (tab) can carry them too; those reach every session on the space.
  *
- * They are written into the session's instruction files, so Copilot reads them
+ * They are written into the session's instruction files, so the CLI reads them
  * whenever the session starts or wakes. Space injectors come first and the
  * session's own come last, so on a clash the session's rule wins.
  */

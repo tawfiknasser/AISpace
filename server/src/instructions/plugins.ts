@@ -8,13 +8,15 @@ import { getDb } from '../db/db';
 import { dataRoot } from '../db/data-root';
 
 /**
- * Copilot CLI plugins that can be attached to individual sessions.
+ * Plugins that can be attached to individual sessions.
  *
  * The library is a list of sources: a local folder or a git repository. A
  * source is either a single plugin (it has a plugin.json) or a marketplace
  * (it has a marketplace.json that lists plugin folders). Attached plugins are
- * passed to Copilot as `--plugin-dir` on the session's next launch, so they
+ * passed to the session's CLI as `--plugin-dir` on its next launch, so they
  * apply to that session only and never touch the user's global install list.
+ * Both CLIs take that flag. Claude Code reads only .claude-plugin/plugin.json;
+ * from a plugin without it, it still loads the standard folders (skills/).
  */
 
 const run = promisify(execFile);
@@ -452,7 +454,7 @@ let pluginDirProvider: ((sessionId: string) => string[]) | null = null;
 /** Extra plugin folders AI Space itself adds to a session's launches (for example, the function MCP plugin). */
 export function setSessionPluginDirProvider(provider: ((sessionId: string) => string[]) | null): void { pluginDirProvider = provider; }
 
-/** Resolve a session's attached plugins to the folders Copilot should load. */
+/** Resolve a session's attached plugins to the folders its CLI should load. */
 export function resolveSessionPluginLaunch(sessionId: string): { keys: string[]; dirs: string[] } {
   const attached = getSessionPlugins(sessionId);
   const keys: string[] = [];

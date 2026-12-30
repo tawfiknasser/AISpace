@@ -77,6 +77,13 @@ async function main() {
   );
   check('short README is marked complete', readme?.truncated === false);
 
+  const claude = createSession({ name: 'Claude source test', cli: 'claude' });
+  prepareSessionWorkspace(claude.id, claude.name, [], null, { cli: 'claude' });
+  check(
+    'a Claude session lists the files Claude reads',
+    getInstructionSources(claude.id).slice(0, 2).map((source: any) => source.label).join() === 'CLAUDE.md,AGENTS.md'
+  );
+
   const calls: { command: string; args: string[] }[] = [];
   const opener = ((command: string, args: string[], callback: (error: Error | null) => void) => {
     calls.push({ command, args });
