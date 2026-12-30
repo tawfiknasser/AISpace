@@ -1136,6 +1136,9 @@ app.patch('/api/sessions/:id', (req, res) => {
       if (req.body.cli === 'claude' && machine) return res.status(400).json({ error: CLAUDE_REMOTE_UNSUPPORTED });
       // An id Claude never used must not carry over to the other CLI.
       if (previous.copilot_session_id) req.body.copilot_session_id = null;
+      // Each CLI has its own models and efforts, so a choice made for the other one is dropped.
+      req.body.model ??= null;
+      req.body.reasoning_effort ??= null;
     }
   }
 

@@ -297,7 +297,10 @@ async function main() {
   assert.notEqual(next.session.id, captainId);
 
   // The captain can run Claude Code, with the same tools.
-  await request(`/api/sessions/${next.session.id}`, 'PATCH', { cli: 'claude' });
+  // Another CLI has other models, so the choice made for Copilot does not follow.
+  await request(`/api/sessions/${next.session.id}`, 'PATCH', { model: 'gpt-5.4', reasoning_effort: 'minimal' });
+  const switched = await request<SessionWithAgents>(`/api/sessions/${next.session.id}`, 'PATCH', { cli: 'claude' });
+  assert.deepEqual([switched.cli, switched.model, switched.reasoning_effort], ['claude', null, null]);
   const askedClaude = await request<{ turn: Turn }>(`/api/tabs/${tab.id}/captain/ask`, 'POST', { question: 'Who knows Postgres?' }, undefined, 202);
   const claudeAnswer = await waitForTurn(askedClaude.turn.id, 'completed');
   assert.equal(claudeAnswer.turn.answer, 'Alpha, says Claude.');
