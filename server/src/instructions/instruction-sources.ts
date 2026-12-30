@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { getReposForSession, type Repo } from '../projects/repos';
+import { REPO_INSTRUCTION_FILES, getReposForSession, type Repo } from '../projects/repos';
 import { sessionCli } from '../cli/session-cli';
 import { getSession } from '../nodes/sessions/sessions';
 import { getWorkspaceDir } from '../nodes/sessions/session-workspace';
@@ -152,7 +152,7 @@ function repoSources(repo: Repo): ResolvedInstructionSource[] {
   }
 
   let instructionPath: string | null = null;
-  for (const candidate of ['.github/copilot-instructions.md', 'AGENTS.md']) {
+  for (const candidate of REPO_INSTRUCTION_FILES) {
     if (fs.existsSync(path.join(repo.repo_path, candidate))) {
       instructionPath = candidate;
       break;

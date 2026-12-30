@@ -228,7 +228,7 @@ stay still.
 - **Native terminal and live status:** Terminal buttons open or focus macOS Terminal.app for the session workspace. AI Space classifies status from the terminal tab's process list every 3 seconds; Terminal's own busy flag is ignored because the CLI stays foregrounded even when it is waiting. For Claude, its transcript tells whether a turn is running.
 - **Terminals after a macOS log out or WindowServer restart:** a server that keeps running across that is cut off from the new login session and can no longer reach Terminal. AI Space therefore installs a small per-user LaunchAgent, `com.aispace.gui-helper` (`~/Library/LaunchAgents`, files in `~/Library/Application Support/AI Space`). macOS starts it in every login session, and the server runs AppleScript through it, over a socket only your account can use, whenever a direct run fails that way. Set `CLI_MANAGER_GUI_HELPER=0` to skip installing it.
 - **Context timeline limits and privacy:** Blocks, Live messages and Activity events are read from Copilot's saved store and live logs, including already-open log/WAL files, or from Claude's transcript. The live preview is bounded to the latest 2 MiB/100 messages, activity snapshots to the latest 400 events, fields to 8,000 characters, message excerpts to 2,000, and serialized execution details to 256 KiB; raw event JSON, binary payloads, and reasoning are not exposed.
-- **Sub-agent provenance:** Sub-agents come from Copilot's event logs, where task starts are matched to completions and liveness is checked from the event-log lock process. Claude's sub-agents are not shown yet. Missing or unproven ancestry is shown as a warning or dashed relationship instead of inferred as fact.
+- **Sub-agent provenance:** Sub-agents come from the CLI's own logs. In Copilot's event logs, task starts are matched to completions and liveness is checked from the event-log lock process; Claude keeps one transcript per sub-agent next to the conversation's. Missing or unproven ancestry is shown as a warning or dashed relationship instead of inferred as fact.
 - **Generated instructions:** Workspaces are regenerated whenever agents, links, session names, project global context, skills, repositories, containers, or allowed sub-agent policy changes, so the CLI reads current AI Space instructions without terminal scraping.
 - **Security-related capabilities without dedicated screenshots:** Local security capability, session tokens / agent-scoped API, Copilot canvas plugin access, worktree / repo awareness, Copilot session binding, binding override, and project/flow/template compatibility and migration are represented in the rows whose UI exposes or depends on them; the detailed contracts remain in the Compatibility, GitHub Copilot App canvas, How context sharing works, and Security model sections.
 
@@ -369,12 +369,10 @@ Everything not listed here works the same with both.
 | Function nodes as MCP tools | Yes | Yes |
 | Answer and document reviews | Yes | Yes; an answer review uses the session's CLI, a document review the default CLI |
 | Conversation timeline and activity | Yes | Yes |
-| Sub-agents on the map and in the panel | Yes | Not yet |
 | Token usage | Yes, with premium requests and AI credits | Yes, tokens and model calls only |
 | Typing into an open macOS terminal (panel chat, message reminder) | Yes | No; type in the terminal, or close it to chat from the panel |
 | Remote machines and codespaces | Yes | No; Claude sessions run on this computer |
 | GitHub Copilot app and canvas | Yes | No |
-| Agents, skills and instructions found in a linked repository | `.github/`, `AGENTS.md`, README | The same files; a repository's `CLAUDE.md` and `.claude/` are not read by the scan |
 
 ### Default CLI
 
@@ -1493,6 +1491,10 @@ For Copilot sessions: Copilot writes an append-only `events.jsonl` per session u
 call: `tool.execution_start` carries its name, `agent_type` and mode, and the
 matching `tool.execution_complete` carries the outcome. A start with no matching
 complete is still running.
+
+For Claude sessions: each sub-agent has its own transcript next to the conversation's, in
+`~/.claude/projects/<folder>/<conversation id>/subagents/`. The `Agent` tool call that
+started it carries its name and type, and the tool's result carries the outcome.
 
 Two details matter when reading that log:
 
