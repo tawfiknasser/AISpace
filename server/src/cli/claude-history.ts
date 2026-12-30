@@ -11,6 +11,10 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import {
+  TranscriptTail, claudeBlocks, claudeSubagentFiles, claudeTaskNotification, claudeText, isClaudeInterruption, isClaudeWrapper,
+  parseTranscriptLine,
+} from './claude-transcript';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
@@ -74,6 +78,13 @@ export interface ClaudeTranscript {
   working: boolean;
 }
 
+export interface ClaudeMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string | null;
+}
+
 function isWorking(last: LastEntry, hasTurn: boolean, modifiedMs: number, nowMs: number): boolean {
   const age = modifiedMs ? nowMs - modifiedMs : 0;
   if (!hasTurn || age >= STALE_TURN_MS) return false;
@@ -81,93 +92,101 @@ function isWorking(last: LastEntry, hasTurn: boolean, modifiedMs: number, nowMs:
   return last === 'reply' && age < FRESH_REPLY_MS;
 }
 
-type Block = { type?: string; text?: string };
+/** Turns transcript lines, fed in file order, into prompt/answer turns. */
+class TurnParser {
+  title: string | null = null;
+  readonly turns: ClaudeTurn[] = [];
+  last: LastEntry = null;
+  /** The last turn's prompt and replies, one by one. */
+  messages: ClaudeMessage[] = [];
+  /** The newest reply that ended a turn. */
+  answer: { content: string; question: string; turn: number } | null = null;
+  private question = '';
+  private readonly seen = new Set<string>();
 
-function blocks(content: unknown): Block[] {
-  if (typeof content === 'string') return [{ type: 'text', text: content }];
-  return Array.isArray(content) ? content.filter((block): block is Block => !!block && typeof block === 'object') : [];
+  push(line: string, fallbackMs: number): void {
+    const entry = parseTranscriptLine(line);
+    if (!entry) return;
+    if (entry.type === 'summary' && typeof entry.summary === 'string') { this.title = entry.summary; return; }
+    if (entry.type === 'custom-title' && typeof entry.customTitle === 'string') { this.title = entry.customTitle; return; }
+    if (entry.isSidechain === true || !entry.message || typeof entry.message !== 'object') return;
+    if (entry.type === 'user') this.pushUser(entry, fallbackMs);
+    else if (entry.type === 'assistant') this.pushAssistant(entry);
+  }
+
+  private pushUser(entry: Record<string, any>, fallbackMs: number): void {
+    const items = claudeBlocks(entry.message.content);
+    const prompt = claudeText(entry.message.content);
+    // Stopping a tool can save its result and the interruption in one entry.
+    if (items.some((block) => block.type === 'text' && isClaudeInterruption(block.text ?? ''))) { this.last = 'interrupted'; return; }
+    if (items.some((block) => block.type === 'tool_result')) { this.last = 'tool_result'; return; }
+    if (entry.isMeta === true || entry.isCompactSummary === true || !prompt || isClaudeWrapper(prompt)) return;
+    // Finished background work starts a turn, but nobody typed its prompt.
+    const typed = claudeTaskNotification(prompt) ? null : prompt;
+    const timestamp = typeof entry.timestamp === 'string' ? entry.timestamp : null;
+    this.turns.push({
+      turn_index: this.turns.length, user_message: typed, assistant_response: null,
+      timestamp: timestamp ?? new Date(fallbackMs).toISOString(),
+    });
+    this.question = typed ?? this.question;
+    this.messages = typed ? [{ id: `event:${entry.uuid ?? this.turns.length}`, role: 'user', content: typed, timestamp }] : [];
+    this.last = 'prompt';
+  }
+
+  private pushAssistant(entry: Record<string, any>): void {
+    const { message } = entry;
+    const reply = claudeText(message.content);
+    const turn = this.turns[this.turns.length - 1];
+    const ended = message.stop_reason === 'end_turn' || message.stop_reason === 'stop_sequence';
+    const key = `${message.id ?? entry.uuid ?? ''}\u0000${reply}`;
+    if (reply && turn && !this.seen.has(key)) {
+      this.seen.add(key);
+      const id = `message:${message.id ?? entry.uuid ?? this.seen.size}`;
+      const timestamp = typeof entry.timestamp === 'string' ? entry.timestamp : null;
+      // One message is saved as several entries, one per block.
+      let saved = this.messages.find((item) => item.id === id);
+      if (saved) saved.content += `\n\n${reply}`;
+      else this.messages.push(saved = { id, role: 'assistant', content: reply, timestamp });
+      turn.assistant_response = this.messages.filter((item) => item.role === 'assistant').map((item) => item.content).join('\n\n');
+      // "API Error: ..." is saved like a reply, but it answers nothing.
+      if (ended && entry.isApiErrorMessage !== true) {
+        this.answer = { content: saved.content, question: this.question, turn: turn.turn_index };
+      }
+    }
+    if (claudeBlocks(message.content).some((block) => block.type === 'tool_use') || message.stop_reason === 'tool_use') this.last = 'tool_use';
+    else if (reply) this.last = ended ? 'done' : 'reply';
+    else this.last = 'thinking';
+  }
 }
-
-function textOf(content: unknown): string {
-  return blocks(content).filter((block) => block.type === 'text' && typeof block.text === 'string')
-    .map((block) => block.text!).join('\n').trim();
-}
-
-/** Slash commands, their output and similar wrappers are not prompts the user typed. */
-function isWrapper(text: string): boolean {
-  return /^<(command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|bash-input|bash-stdout|bash-stderr)>/.test(text);
-}
-
-const INTERRUPTED = /^\[Request interrupted by user/;
 
 /** Parse Claude Code transcript text into prompt/answer turns. */
 export function parseClaudeTranscript(text: string, modifiedMs = 0, nowMs = Date.now()): ClaudeTranscript {
-  const turns: ClaudeTurn[] = [];
-  let title: string | null = null;
-  let current: ClaudeTurn | null = null;
-  let answer: string[] = [];
-  const seen = new Set<string>();
-  let last: LastEntry = null;
-
-  const close = () => {
-    if (current) current.assistant_response = answer.join('\n\n').trim() || null;
-  };
-
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    let entry: any;
-    try { entry = JSON.parse(line); } catch { continue; }
-    if (!entry || typeof entry !== 'object') continue;
-    if (entry.type === 'summary' && typeof entry.summary === 'string') { title = entry.summary; continue; }
-    if (entry.type === 'custom-title' && typeof entry.customTitle === 'string') { title = entry.customTitle; continue; }
-    if (entry.isSidechain === true || (entry.type !== 'user' && entry.type !== 'assistant')) continue;
-    const message = entry.message;
-    if (!message || typeof message !== 'object') continue;
-
-    if (entry.type === 'user') {
-      const items = blocks(message.content);
-      if (items.some((block) => block.type === 'tool_result')) { last = 'tool_result'; continue; }
-      if (entry.isMeta === true || entry.isCompactSummary === true) continue;
-      const prompt = textOf(message.content);
-      if (!prompt) continue;
-      if (INTERRUPTED.test(prompt)) { last = 'interrupted'; continue; }
-      if (isWrapper(prompt)) continue;
-      close();
-      current = {
-        turn_index: turns.length,
-        user_message: prompt,
-        assistant_response: null,
-        timestamp: typeof entry.timestamp === 'string' ? entry.timestamp : new Date(modifiedMs || nowMs).toISOString(),
-      };
-      turns.push(current);
-      answer = [];
-      last = 'prompt';
-      continue;
-    }
-
-    const items = blocks(message.content);
-    const reply = textOf(message.content);
-    const key = `${message.id ?? entry.uuid ?? ''}\u0000${reply}`;
-    if (reply && current && !seen.has(key)) { seen.add(key); answer.push(reply); }
-    if (items.some((block) => block.type === 'tool_use') || message.stop_reason === 'tool_use') last = 'tool_use';
-    else if (reply) last = message.stop_reason === 'end_turn' || message.stop_reason === 'stop_sequence' ? 'done' : 'reply';
-    else last = 'thinking';
-  }
-  close();
-
+  const parser = new TurnParser();
+  for (const line of text.split('\n')) parser.push(line, modifiedMs || nowMs);
+  const { title, turns, last } = parser;
   return { title, turns, last, working: isWorking(last, turns.length > 0, modifiedMs, nowMs) };
 }
 
-interface Cached { signature: string; db: Database.Database; last: LastEntry; hasTurn: boolean; modifiedMs: number }
+interface Cached { file: string; signature: string; tail: TranscriptTail; parser: TurnParser; db: Database.Database; modifiedMs: number }
 const cache = new Map<string, Cached>();
 
-function signatureOf(file: string): { signature: string; size: number; modifiedMs: number } | null {
+function signatureOf(file: string): { signature: string; size: number } | null {
   try {
     const stat = fs.statSync(file);
-    return { signature: `${file}:${stat.size}:${stat.mtimeMs}`, size: stat.size, modifiedMs: stat.mtimeMs };
+    return { signature: `${file}:${stat.size}:${stat.mtimeMs}`, size: stat.size };
   } catch {
     return null;
   }
+}
+
+function openStore(): Database.Database {
+  const db = new Database(':memory:');
+  db.exec(`
+    CREATE TABLE sessions (id TEXT PRIMARY KEY, summary TEXT, cwd TEXT, repository TEXT, branch TEXT, created_at TEXT, updated_at TEXT);
+    CREATE TABLE turns (session_id TEXT, turn_index INTEGER PRIMARY KEY, user_message TEXT, assistant_response TEXT, timestamp TEXT);
+    CREATE TABLE checkpoints (session_id TEXT, checkpoint_number INTEGER, title TEXT, overview TEXT, work_done TEXT);
+  `);
+  return db;
 }
 
 function load(conversationId: string): Cached | null {
@@ -176,29 +195,7 @@ function load(conversationId: string): Cached | null {
   const stat = signatureOf(file);
   if (!stat || stat.size > MAX_TRANSCRIPT_BYTES) return null;
   const hit = cache.get(conversationId);
-  if (hit && hit.signature === stat.signature) {
-    cache.delete(conversationId);
-    cache.set(conversationId, hit);
-    return hit;
-  }
-  let text: string;
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
-  const parsed = parseClaudeTranscript(text, stat.modifiedMs);
-  const db = new Database(':memory:');
-  db.exec(`
-    CREATE TABLE sessions (id TEXT PRIMARY KEY, summary TEXT, cwd TEXT, repository TEXT, branch TEXT, created_at TEXT, updated_at TEXT);
-    CREATE TABLE turns (session_id TEXT, turn_index INTEGER, user_message TEXT, assistant_response TEXT, timestamp TEXT);
-    CREATE TABLE checkpoints (session_id TEXT, checkpoint_number INTEGER, title TEXT, overview TEXT, work_done TEXT);
-  `);
-  const updated = new Date(stat.modifiedMs).toISOString();
-  db.prepare('INSERT INTO sessions (id, summary, cwd, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-    .run(conversationId, parsed.title, path.dirname(file), parsed.turns[0]?.timestamp ?? updated, updated);
-  const insert = db.prepare('INSERT INTO turns (session_id, turn_index, user_message, assistant_response, timestamp) VALUES (?, ?, ?, ?, ?)');
-  db.transaction(() => {
-    for (const turn of parsed.turns) insert.run(conversationId, turn.turn_index, turn.user_message, turn.assistant_response, turn.timestamp);
-  })();
-  hit?.db.close();
-  const entry = { signature: stat.signature, db, last: parsed.last, hasTurn: parsed.turns.length > 0, modifiedMs: stat.modifiedMs };
+  const entry = hit ?? { file, signature: '', tail: new TranscriptTail(), parser: new TurnParser(), db: openStore(), modifiedMs: 0 };
   cache.delete(conversationId);
   cache.set(conversationId, entry);
   while (cache.size > MAX_CACHED) {
@@ -206,7 +203,35 @@ function load(conversationId: string): Cached | null {
     value.db.close();
     cache.delete(oldest);
   }
-  return entry;
+  if (entry.signature === stat.signature) return entry;
+
+  // Only the last known turn can still have changed; the ones before it are saved.
+  let firstChanged = Math.max(0, entry.parser.turns.length - 1);
+  const read = entry.tail.read(file, (line) => entry.parser.push(line, Date.now()), () => {
+    entry.parser = new TurnParser();
+    firstChanged = 0;
+  });
+  if (!read) return hit && entry.signature ? entry : null;
+  const { db, parser } = entry;
+  const updated = new Date(read.modifiedMs).toISOString();
+  db.transaction(() => {
+    db.prepare('INSERT OR REPLACE INTO sessions (id, summary, cwd, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+      .run(conversationId, parser.title, path.dirname(file), parser.turns[0]?.timestamp ?? updated, updated);
+    db.prepare('DELETE FROM turns WHERE turn_index >= ?').run(firstChanged);
+    const insert = db.prepare('INSERT INTO turns (session_id, turn_index, user_message, assistant_response, timestamp) VALUES (?, ?, ?, ?, ?)');
+    for (const turn of parser.turns.slice(firstChanged)) {
+      insert.run(conversationId, turn.turn_index, turn.user_message, turn.assistant_response, turn.timestamp);
+    }
+  })();
+  return Object.assign(entry, { file, signature: stat.signature, modifiedMs: read.modifiedMs });
+}
+
+function isEntryWorking({ parser, modifiedMs, file }: Cached): boolean {
+  const { last, turns } = parser;
+  if (isWorking(last, turns.length > 0, modifiedMs, Date.now())) return true;
+  // While a sub-agent works, only its own transcript grows.
+  return last === 'tool_use'
+    && isWorking(last, turns.length > 0, Math.max(0, ...claudeSubagentFiles(file).map((agent) => agent.modifiedMs)) || modifiedMs, Date.now());
 }
 
 /** A read-only view of a Claude conversation shaped like Copilot's session store. */
@@ -219,7 +244,29 @@ export function claudeHistoryStore(conversationId: string): Database.Database | 
 export function isClaudeTurnRunning(conversationId: string | null | undefined): boolean {
   if (!conversationId || !UUID.test(conversationId)) return false;
   const entry = load(conversationId);
-  return !!entry && isWorking(entry.last, entry.hasTurn, entry.modifiedMs, Date.now());
+  return !!entry && isEntryWorking(entry);
+}
+
+export interface ClaudeProgress {
+  working: boolean;
+  /** Whether the last entry is still being written. */
+  incomplete: boolean;
+  modifiedMs: number;
+  /** The last turn's prompt and replies, one by one. */
+  messages: ClaudeMessage[];
+  /** The newest reply that ended a turn; `latest` when nothing came after it. */
+  answer: { content: string; question: string; latest: boolean } | null;
+}
+
+/** Where the conversation is now, or null when Claude has not saved it yet. */
+export function readClaudeProgress(conversationId: string): ClaudeProgress | null {
+  const entry = UUID.test(conversationId) ? load(conversationId) : null;
+  if (!entry) return null;
+  const { answer, last, messages, turns } = entry.parser;
+  return {
+    working: isEntryWorking(entry), incomplete: entry.tail.incomplete, modifiedMs: entry.modifiedMs, messages,
+    answer: answer && { content: answer.content, question: answer.question, latest: last === 'done' && answer.turn === turns.length - 1 },
+  };
 }
 
 /** The conversation as chat messages, oldest first, including the reply being written now. */
