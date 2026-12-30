@@ -377,7 +377,13 @@ Everything not listed here works the same with both.
 
 ### Default CLI
 
-New sessions use GitHub Copilot CLI unless you choose otherwise.
+New sessions use GitHub Copilot CLI. If `copilot` is not on the server's `PATH`
+and `claude` is, they use Claude Code. The new session dialog lets you pick the
+other one each time.
+
+Workers and teammates run the CLI of the session that creates them, and
+scheduled agents run the default CLI (a follow-up keeps the CLI of its first
+run). Anything placed on another machine or in a codespace runs Copilot CLI.
 
 `defaults.json` in the data folder (`~/.aispace` for the installed command) is
 optional and sets the defaults for new sessions:
@@ -390,7 +396,7 @@ optional and sets the defaults for new sessions:
 }
 ```
 
-- `cli`: `copilot` or `claude`.
+- `cli`: `copilot` or `claude`. It wins over what is installed.
 - `claudeModel`: the model for Claude sessions that did not pick a Claude model
   themselves. Leave it out to use Claude Code's own default.
 - `projectDirs`: folders, as absolute paths, that every new Claude session may
