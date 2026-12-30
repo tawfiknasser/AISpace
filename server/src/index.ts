@@ -1128,7 +1128,6 @@ app.patch('/api/sessions/:id', (req, res) => {
       if (previous.kind === 'document' || previous.copilot_app_managed === 1) {
         return res.status(409).json({ error: 'This node does not run a CLI you can change.' });
       }
-      if (previous.captain === true) return res.status(409).json({ error: 'The Captain always runs on GitHub Copilot CLI.' });
       if (isCliLocked(previous)) return res.status(409).json({ error: CLI_LOCKED });
       if (hasManagedTerminalRuntime(previous)) {
         return res.status(409).json({ error: 'Close this session\'s terminal before changing its CLI.' });
