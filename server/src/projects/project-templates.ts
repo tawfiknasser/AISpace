@@ -5,6 +5,7 @@ import { v4 as uuid } from 'uuid';
 import { getDb } from '../db/db';
 import { getTab, type AgentPoolMode, type TabWithCounts } from './tabs';
 import type { PermissionMode } from '../nodes/sessions/sessions';
+import type { SessionCli } from '../cli/session-cli';
 
 const PERMISSION_MODES: PermissionMode[] = [
   'ask',
@@ -22,7 +23,7 @@ interface SnapshotSession {
   permission_mode: PermissionMode;
   no_ask_user: number;
   /** Missing in templates saved before Claude Code support (means Copilot). */
-  cli?: 'copilot' | 'claude';
+  cli?: SessionCli;
   position_x: number;
   position_y: number;
   container_key: string | null;

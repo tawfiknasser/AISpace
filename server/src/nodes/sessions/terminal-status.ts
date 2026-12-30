@@ -17,6 +17,7 @@ import { cliDefaults } from '../../cli/cli-defaults';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import type { SessionCli } from '../../cli/session-cli';
 
 const SHELL_PROCESSES = new Set([
   'login', 'zsh', '-zsh', 'bash', '-bash', 'sh', '-sh',
@@ -406,7 +407,7 @@ export function buildWindowsTerminalArgs(
   title: string,
   workspaceDir: string,
   copilotArgs: readonly string[],
-  executable: 'copilot' | 'claude' = 'copilot'
+  executable: SessionCli = 'copilot'
 ): string[] {
   assertWindowsRuntimeId(runtimeId);
   const argumentList = copilotArgs.map(powershellQuote).join(', ');

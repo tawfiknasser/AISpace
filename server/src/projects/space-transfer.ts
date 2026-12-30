@@ -19,6 +19,7 @@ import { parseSourceSnapshots, restoreSources, snapshotSources, type SourceSnaps
 import { createAgent as createScheduledAgent, validateAgentInput } from '../automation/scheduled-agents';
 import { CARD_COLORS, CARD_SIZES } from '../nodes/node-style';
 import { normalizeConfig, type TriggerKind } from '../nodes/triggers';
+import type { SessionCli } from '../cli/session-cli';
 
 /**
  * A space as a portable file: what is on the map and how it is wired, so
@@ -59,7 +60,7 @@ export interface SpaceFileSession extends Xy, CardStyle {
   permission_mode: string;
   no_ask_user: boolean;
   /** Which coding CLI runs it. Missing in older files, which means Copilot. */
-  cli?: 'copilot' | 'claude';
+  cli?: SessionCli;
   model: string | null;
   reasoning_effort: string | null;
   notifications_muted: boolean;

@@ -11,6 +11,7 @@ import { agentSlug } from '../../agents/agents';
 import type { ContainerKind } from '../../relationships/containers';
 import { dataRoot } from '../../db/data-root';
 import { REPO_ROOT } from '../../paths';
+import type { SessionCli } from '../../cli/session-cli';
 
 const WORKSPACES_DIR =
   process.env.CLI_MANAGER_WORKSPACES_DIR ||
@@ -92,7 +93,7 @@ export interface WorkspaceContext {
   /** Switched-on injectors: the space's first, then the session's own. */
   injectors?: WorkspaceInjector[];
   /** The coding CLI this session runs; Claude Code reads CLAUDE.md and .claude/. */
-  cli?: 'copilot' | 'claude';
+  cli?: SessionCli;
 }
 
 export interface WorkspaceTeam {

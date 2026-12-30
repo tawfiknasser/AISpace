@@ -14,6 +14,7 @@ import { claudeModelArgs, buildCopilotPermissionArgs, buildCopilotPluginArgs } f
 import type { PermissionMode } from '../nodes/sessions/sessions';
 import { dataRoot } from '../db/data-root';
 import { execOsascript } from '../system/mac-gui';
+import type { SessionCli } from '../cli/session-cli';
 
 export const SCHEDULED_AGENTS_DIR =
   process.env.CLI_MANAGER_SCHEDULED_AGENTS_DIR ||
@@ -668,7 +669,7 @@ export function buildScheduledCopilotArgs(
 
 export interface AgentExecution {
   /** Which CLI `args` are for; Copilot when missing. */
-  cli?: 'copilot' | 'claude';
+  cli?: SessionCli;
   /** Session whose machine runs this; omitted runs on this computer. */
   sessionId?: string;
   args: string[];

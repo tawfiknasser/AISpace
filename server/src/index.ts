@@ -15,12 +15,13 @@ import {
   recordSessionTerminalProcess, recordSessionTerminalWindow,
   detachDuplicateTerminalWindowBindings, detachIncompleteMacTerminalLaunches,
   terminateSessionRuntime, sessionAllowedDirs, setSessionAllowedDirs, copilotModelArgs, modelSettingsError,
-  sessionCli, isSessionCli, isCliLocked,
+  isCliLocked,
 } from './nodes/sessions/sessions';
 import { claudeConversationExists, claudeHistorySignature, isClaudeTurnRunning, readClaudeChatMessages } from './cli/claude-history';
 import { cliDefaults } from './cli/cli-defaults';
 import { projectFolderNote } from './cli/claude-run';
 import { CLAUDE_REMOTE_UNSUPPORTED, CLI_LOCKED } from './cli/cli-support';
+import { isSessionCli, sessionCli, type SessionCli } from './cli/session-cli';
 import { getAllAgents, createAgent, updateAgent, mergeAgents, deleteAgent, isMergeError, getSessionIdsUsingAgent } from './agents/agents';
 import {
   getAllContextLinks, createContextLink, deleteContextLink,
@@ -4441,7 +4442,7 @@ function spawnWindowsTerminal(
   copilotArgs: string[],
   launchPermissions: { mode: PermissionMode; noAskUser: boolean; pluginKeys: string[] },
   res: any,
-  executable: 'copilot' | 'claude' = 'copilot'
+  executable: SessionCli = 'copilot'
 ) {
   const { execFile } = require('child_process');
   const runtimeId = buildWindowsTerminalRuntimeId(sessionId, randomUUID());

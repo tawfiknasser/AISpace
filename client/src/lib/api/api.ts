@@ -49,7 +49,7 @@ export async function fetchReviewRuns(sessionId: string, reviewId: string, signa
   return checkedJson(await fetch(`${reviewUrl(sessionId, reviewId)}/runs`, { cache: 'no-store', signal }));
 }
 
-export async function fetchCliDefaults(): Promise<{ cli: 'copilot' | 'claude'; claudeModel: string | null }> {
+export async function fetchCliDefaults(): Promise<{ cli: SessionCli; claudeModel: string | null }> {
   return checkedJson(await fetch('/api/cli-defaults', { cache: 'no-store' }));
 }
 

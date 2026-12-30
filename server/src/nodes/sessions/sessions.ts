@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { claudeConversationExists } from '../../cli/claude-history';
+import { sessionCli, type SessionCli } from '../../cli/session-cli';
 import { cliDefaults } from '../../cli/cli-defaults';
 import path from 'path';
 import { getDb } from '../../db/db';
@@ -63,17 +64,6 @@ export interface Session {
   position_y: number;
   created_at: string;
   updated_at: string;
-}
-
-export const SESSION_CLIS = ['copilot', 'claude'] as const;
-export type SessionCli = typeof SESSION_CLIS[number];
-
-export function isSessionCli(value: unknown): value is SessionCli {
-  return typeof value === 'string' && (SESSION_CLIS as readonly string[]).includes(value);
-}
-
-export function sessionCli(session: Pick<Session, 'cli'> | null | undefined): SessionCli {
-  return session?.cli === 'claude' ? 'claude' : 'copilot';
 }
 
 /**

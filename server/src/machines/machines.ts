@@ -13,6 +13,7 @@ import { getWorkspaceDir } from '../nodes/sessions/session-workspace';
 import { isAgentAuthenticatedRoute, LOCAL_CAPABILITY_HEADER } from '../system/local-security';
 import { parseRemoteHistoryUpload, saveRemoteHistory } from '../cli/remote-history';
 import { getCopilotSession } from '../cli/copilot-store';
+import type { SessionCli } from '../cli/session-cli';
 
 /**
  * Remote machines run a session's background work (flows, cognition runs,
@@ -445,7 +446,7 @@ export interface CopilotLaunch {
   cwd: string;
   env: NodeJS.ProcessEnv;
   /** Which CLI `args` are for; Copilot when missing. Claude runs on this computer only. */
-  cli?: 'copilot' | 'claude';
+  cli?: SessionCli;
 }
 
 /**
