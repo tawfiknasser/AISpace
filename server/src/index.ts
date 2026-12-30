@@ -5043,7 +5043,7 @@ initMessaging({
     if (!current || current.copilot_session_id) return;
     const updated = updateSession(sessionId, { copilot_session_id: copilotSessionId });
     if (!updated) return;
-    console.log(`[messaging] Bound session ${sessionId} to Copilot session ${copilotSessionId}`);
+    console.log(`[messaging] Bound session ${sessionId} to conversation ${copilotSessionId}`);
     const affected = workspaceContextConsumersFor([sessionId]);
     for (const id of affected) syncWorkspace(id);
     broadcast({ type: 'session:updated', session: updated });

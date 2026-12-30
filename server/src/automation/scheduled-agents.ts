@@ -8,13 +8,14 @@ import { getDb } from '../db/db';
 import { launchCopilot } from '../machines/machines';
 import { buildClaudeBackgroundArgs, createClaudeOutputReader } from '../cli/claude-run';
 import { cliDefaults } from '../cli/cli-defaults';
+import { CLAUDE_MODEL_ALIASES } from '../cli/cli-support';
 import { identitySessionId } from '../agents/agent-identity';
 import { getPluginSource, discoverPlugins } from '../instructions/plugins';
 import { claudeModelArgs, buildCopilotPermissionArgs, buildCopilotPluginArgs } from '../nodes/sessions/terminal-status';
 import type { PermissionMode } from '../nodes/sessions/sessions';
 import { dataRoot } from '../db/data-root';
 import { execOsascript } from '../system/mac-gui';
-import { cliName, cliStartError, type SessionCli } from '../cli/session-cli';
+import { SKILLS_DIR, cliName, cliStartError, type SessionCli } from '../cli/session-cli';
 
 export const SCHEDULED_AGENTS_DIR =
   process.env.CLI_MANAGER_SCHEDULED_AGENTS_DIR ||
@@ -521,9 +522,6 @@ export function spacePromptForAgent(agentId: string): string | null {
   return lines.join('\n');
 }
 
-/** Where a session's workspace keeps its skills; the folder is laid out for that session's CLI. */
-const SKILL_FOLDERS: Record<SessionCli, string> = { copilot: '.github/skills', claude: '.claude/skills' };
-
 /** Tells a space agent how to reach the nodes the user connected to its card on the map. */
 function agentAccessPrompt(identityId: string, identityCli: SessionCli, permissionMode: string): string[] {
   const db = getDb();
@@ -542,7 +540,7 @@ function agentAccessPrompt(identityId: string, identityCli: SessionCli, permissi
     'You have your own AI Space identity for this run. Your environment has $AI_SPACE_API (the server URL) and $AI_SPACE_TOKEN (your token).',
     'Call the agent API with the token header, for example:',
     'curl -s -H "X-CLI-Manager-Token: $AI_SPACE_TOKEN" "$AI_SPACE_API/api/agent/cognition"',
-    `Your folder (added to this run) has AGENTS.md and the skills under ${SKILL_FOLDERS[identityCli]} that describe each API: databases, documents, functions, queues, group chats, messages and triggers.`,
+    `Your folder (added to this run) has AGENTS.md and the skills under ${SKILLS_DIR[identityCli]} that describe each API: databases, documents, functions, queues, group chats, messages and triggers.`,
     connected.length
       ? `Connected to you on the map: ${connected.join('; ')}.`
       : 'Nothing is connected to you on the map yet. The user can draw a line from your card to a node to give you access.',
@@ -664,7 +662,8 @@ export function buildScheduledCopilotArgs(
       { nonInteractive: true },
     ),
     ...buildCopilotPluginArgs(pluginDirs),
-    ...(agent.model ? ['--model', agent.model] : []),
+    // Picked while Claude was the default CLI; Copilot does not know these names.
+    ...(agent.model && !CLAUDE_MODEL_ALIASES.includes(agent.model) ? ['--model', agent.model] : []),
   ];
 }
 

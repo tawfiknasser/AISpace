@@ -11,7 +11,7 @@ import { agentSlug } from '../../agents/agents';
 import type { ContainerKind } from '../../relationships/containers';
 import { dataRoot } from '../../db/data-root';
 import { REPO_ROOT } from '../../paths';
-import { SESSION_CLI_NAMES, sessionCli, type SessionCli } from '../../cli/session-cli';
+import { SESSION_CLI_NAMES, SKILLS_DIR, sessionCli, type SessionCli } from '../../cli/session-cli';
 
 const WORKSPACES_DIR =
   process.env.CLI_MANAGER_WORKSPACES_DIR ||
@@ -835,9 +835,6 @@ const SKILL_USE: Record<BuiltInSkillName, string> = {
   'ai-space-captain': 'you are the project captain: read it whenever the user asks which session knows something, or about the space',
   'ai-space-extras': 'to add a reminder to the user\'s to-do list, add or update a feature switch release, work through a queue or answer a trigger, read or write a database node, call a function node, or run on another machine',
 };
-
-/** Where each CLI finds a workspace's skills. */
-const SKILLS_DIR: Record<SessionCli, string> = { copilot: '.github/skills', claude: '.claude/skills' };
 
 function renderCognitionSection(context: WorkspaceContext = {}): string {
   const enabled = enabledBuiltInSkills(context);

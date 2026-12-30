@@ -5,6 +5,7 @@ import { execFile, execFileSync } from 'child_process';
 import { promisify } from 'util';
 import { getDb } from '../db/db';
 import { v4 as uuid } from 'uuid';
+import { SKILLS_DIR } from '../cli/session-cli';
 
 const run = promisify(execFile);
 
@@ -26,7 +27,6 @@ const REPO_AGENT_FOLDERS = [
   { dir: '.github/agents', extension: '.agent.md' },
   { dir: '.claude/agents', extension: '.md' },
 ];
-const REPO_SKILL_FOLDERS = ['.github/skills', '.claude/skills'];
 
 export interface Repo {
   id: string;
@@ -331,7 +331,7 @@ async function scanWith(
   // SKILL.md paths, a shallow one only the slug directories. Prefer the files
   // when present, so a deep tree does not turn into a request per entry.
   const candidates: string[] = [];
-  for (const dir of REPO_SKILL_FOLDERS) {
+  for (const dir of [SKILLS_DIR.copilot, SKILLS_DIR.claude]) {
     const entries = await reader.list(dir);
     const files = entries.filter((e) => e.endsWith('SKILL.md'));
     candidates.push(...(files.length > 0 ? files : entries.map((e) => `${e}/SKILL.md`)));

@@ -17,6 +17,9 @@ export const SESSION_CLI_NAMES: Record<SessionCli, SessionCliNames> = {
   claude: { label: 'Claude Code', name: 'Claude', command: 'claude' },
 };
 
+/** Where each CLI looks for skills, in a session's workspace and in a repository. */
+export const SKILLS_DIR: Record<SessionCli, string> = { copilot: '.github/skills', claude: '.claude/skills' };
+
 export function isSessionCli(value: unknown): value is SessionCli {
   return typeof value === 'string' && (SESSION_CLIS as readonly string[]).includes(value);
 }

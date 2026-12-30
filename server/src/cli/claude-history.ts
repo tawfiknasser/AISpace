@@ -272,8 +272,10 @@ export function isClaudeConversationOpen(conversationId: string): boolean | null
         const pid = Number(/^(\d+)\.json$/.exec(name)?.[1]);
         if (!pid) return [];
         try {
-          const { sessionId } = JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8'));
-          // The file can outlive a crashed process.
+          const file = path.join(directory, name);
+          // The file can outlive its process, and after a restart another program may have the pid.
+          if (fs.statSync(file).mtimeMs < Date.now() - os.uptime() * 1000) return [];
+          const { sessionId } = JSON.parse(fs.readFileSync(file, 'utf8'));
           return isAlive(pid) ? [[String(sessionId), pid]] : [];
         } catch {
           return [];

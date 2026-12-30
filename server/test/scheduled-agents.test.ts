@@ -112,6 +112,7 @@ async function main() {
   check('rejects huge avatars', throws(() => sa.validateAgentInput({ ...baseInput, avatar: 'data:image/png;base64,' + 'A'.repeat(70_000) }), /too big/));
   check('rejects too many tags', throws(() => sa.validateAgentInput({ ...baseInput, tags: Array.from({ length: 9 }, (_, i) => `t${i}`) }), /at most 8/));
   check('rejects long tags', throws(() => sa.validateAgentInput({ ...baseInput, tags: ['x'.repeat(25)] }), /24 characters/));
+  check('a Claude model name never reaches Copilot', !sa.buildScheduledCopilotArgs({ permission_mode: 'workspace_tools', model: 'opus' }, 'hello', []).includes('--model'));
   const args = sa.buildScheduledCopilotArgs({ permission_mode: 'workspace_tools', model: 'gpt-5.6-sol' }, 'hello', ['/plug']);
   check('args are unattended JSON runs with plugins and model',
     args[0] === '-p' && args[1] === 'hello' && args.includes('--no-ask-user') && args.includes('--allow-all-tools') &&

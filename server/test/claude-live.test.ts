@@ -276,9 +276,13 @@ const tests: Array<[string, () => Promise<void>]> = [
     fs.mkdirSync(sessions);
     fs.writeFileSync(path.join(sessions, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: id }));
     fs.writeFileSync(path.join(sessions, '99999999.json'), JSON.stringify({ pid: 99999999, sessionId: id.replace(/7$/, '6') }));
+    const beforeRestart = path.join(sessions, `${process.ppid}.json`);
+    fs.writeFileSync(beforeRestart, JSON.stringify({ pid: process.ppid, sessionId: id.replace(/7$/, '5') }));
+    fs.utimesSync(beforeRestart, 1, 1);
     await new Promise((resolve) => setTimeout(resolve, 1_050));
     assert.equal(isSessionLive(id), true);
     assert.equal(isSessionLive(id.replace(/7$/, '6')), false, 'its process is gone');
+    assert.equal(isSessionLive(id.replace(/7$/, '5')), false, 'its process id belongs to another program since the restart');
     fs.rmSync(sessions, { recursive: true });
   }],
 ];
