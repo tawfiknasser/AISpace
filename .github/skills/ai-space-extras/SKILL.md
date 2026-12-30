@@ -86,8 +86,9 @@ run it now), or move an idle worker you created with `update_node`. Pick an
 `online` machine (or a codespace, see below); a run on another offline machine fails quickly with a clear error.
 Remote workers run unattended, so this is refused (400) if your permission
 level is "Confirm sensitive actions" (workers inherit it from you).
-Sessions that run Claude Code stay on the user's computer: placing one on
-another machine is refused too, with the reason.
+Claude Code runs on the user's computer only: a new worker with `machineId`
+never runs it, whatever you run yourself, and forking or moving a Claude Code
+session to another machine is refused, with the reason.
 
 A machine with a `codespace` object is a GitHub codespace. It has
 `startsOnDemand: true`: AI Space connects it when work arrives, so you can use
