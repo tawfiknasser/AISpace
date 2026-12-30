@@ -31,8 +31,8 @@ const { createSession, updateSession } = require('../src/nodes/sessions/sessions
 const { createTab } = require('../src/projects/tabs');
 const tab = createTab('Sub-agent map demo');
 const hiddenTab = createTab('Other project');
-const coordinator = createSession('Canvas coordinator', 100, 100, tab.id);
-const hidden = createSession('Hidden coordinator', 100, 100, hiddenTab.id);
+const coordinator = createSession({ name: 'Canvas coordinator', posX: 100, posY: 100, tabId: tab.id, cli: 'copilot' });
+const hidden = createSession({ name: 'Hidden coordinator', posX: 100, posY: 100, tabId: hiddenTab.id, cli: 'copilot' });
 const graphCopilotId = randomUUID();
 const hiddenCopilotId = randomUUID();
 updateSession(coordinator.id, { copilot_session_id: graphCopilotId });

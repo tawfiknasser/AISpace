@@ -29,8 +29,8 @@ Object.assign(process.env, env);
 
 const { closeDb } = require('../src/db/db');
 const { createSession, updateSession } = require('../src/nodes/sessions/sessions');
-const quiet = createSession('Quiet session');
-const loud = createSession('Loud session');
+const quiet = createSession({ name: 'Quiet session', cli: 'copilot' });
+const loud = createSession({ name: 'Loud session', cli: 'copilot' });
 updateSession(loud.id, { position_x: 420, position_y: 0 });
 check(quiet.notifications_muted === 0 && loud.notifications_muted === 0, 'sessions start unmuted');
 closeDb();

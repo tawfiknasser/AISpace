@@ -53,7 +53,7 @@ store.prepare('INSERT INTO turns VALUES (?, 0, ?, ?, ?)').run(copilotId, 'Explai
 
 const { closeDb } = require('../src/db/db');
 const { createSession, updateSession } = require('../src/nodes/sessions/sessions');
-const session = createSession('Timeline demo');
+const session = createSession({ name: 'Timeline demo', cli: 'copilot' });
 updateSession(session.id, { copilot_session_id: copilotId });
 closeDb();
 
