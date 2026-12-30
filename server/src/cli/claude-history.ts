@@ -21,7 +21,7 @@ const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
 const MISS_RETRY_MS = 2_000;
 const MAX_CACHED = 30;
 /** A turn whose file has not changed for this long is treated as stopped (for example after a crash). */
-const STALE_TURN_MS = 10 * 60_000;
+export const STALE_TURN_MS = 10 * 60_000;
 /** A text-only reply this fresh may still be followed by a tool call. */
 const FRESH_REPLY_MS = 4_000;
 
@@ -247,6 +247,35 @@ export function isClaudeTurnRunning(conversationId: string | null | undefined): 
   return !!entry && isEntryWorking(entry);
 }
 
+const OPEN_TTL_MS = 1_000;
+let open: { directory: string; readAt: number; ids: Set<string> | null } | null = null;
+
+/**
+ * Whether a Claude process has this conversation open. Claude keeps a
+ * `sessions/<pid>.json` for each running process; null when this version does not.
+ */
+export function isClaudeConversationOpen(conversationId: string): boolean | null {
+  const directory = path.join(claudeConfigDir(), 'sessions');
+  if (!open || open.directory !== directory || Date.now() - open.readAt >= OPEN_TTL_MS) {
+    let ids: Set<string> | null = null;
+    try {
+      ids = new Set(fs.readdirSync(directory).flatMap((name) => {
+        const pid = Number(/^(\d+)\.json$/.exec(name)?.[1]);
+        if (!pid) return [];
+        try {
+          // The file can outlive a crashed process.
+          process.kill(pid, 0);
+          return [String(JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8')).sessionId)];
+        } catch {
+          return [];
+        }
+      }));
+    } catch { /* an older Claude, or none has run yet */ }
+    open = { directory, readAt: Date.now(), ids };
+  }
+  return open.ids && open.ids.has(conversationId);
+}
+
 export interface ClaudeProgress {
   working: boolean;
   /** Whether the last entry is still being written. */
@@ -286,7 +315,7 @@ export function readClaudeChatMessages(conversationId: string, limit = 80) {
   };
 }
 
-/** Changes whenever one of these Claude conversations is written. */
+/** Changes whenever one of these Claude conversations is written. Its sub-agents' own files do not count. */
 export function claudeHistorySignature(conversationIds: readonly string[]): string {
   return conversationIds.map((id) => {
     const file = findClaudeTranscript(id);
