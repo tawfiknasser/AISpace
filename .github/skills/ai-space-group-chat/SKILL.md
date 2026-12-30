@@ -176,6 +176,5 @@ Rules the server enforces, so a chat can't loop or clash:
   never edit files another member's claimed task covers.
 - A paused or closed chat holds or rejects posts; don't retry in a loop.
 
-Your session ID, token and API base are in your generated `AGENTS.md` or
-`.github/copilot-instructions.md` (`AI_SPACE_API` and `AI_SPACE_TOKEN` in the
-examples). Never post the token.
+Your session ID, token and API base are in your generated instructions
+(`AGENTS.md`; `AI_SPACE_API` and `AI_SPACE_TOKEN` in the examples). Never post the token.

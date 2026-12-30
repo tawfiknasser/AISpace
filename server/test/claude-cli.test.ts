@@ -1,3 +1,4 @@
+import './copilot-installed';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,7 +17,8 @@ const { getDb } = require('../src/db/db');
 const { createSession, forkSession, getSession, updateSession, isCliLocked } = require('../src/nodes/sessions/sessions');
 const { createMachine, setSessionMachine } = require('../src/machines/machines');
 const { buildClaudeLaunchArgs, buildClaudeLaunchCommand, buildClaudePermissionArgs, claudeModelArgs } = require('../src/nodes/sessions/terminal-status');
-const { parseClaudeTranscript, isClaudeTurnRunning, claudeConversationExists } = require('../src/cli/claude-history');
+const { createClaudeOutputReader } = require('../src/cli/claude-run');
+const { parseClaudeTranscript, isClaudeTurnRunning, claudeConversationExists, readClaudeChatMessages } = require('../src/cli/claude-history');
 const { getCopilotSessionTurns, getCopilotSessionSummary } = require('../src/cli/copilot-store');
 const { prepareSessionWorkspace } = require('../src/nodes/sessions/session-workspace');
 const { buildWakeArgs } = require('../src/teamwork/messaging');
@@ -74,6 +76,7 @@ async function main() {
 
   // Only Claude models pass through.
   assert.deepEqual(claudeModelArgs({ model: 'claude-opus-4.5', reasoning_effort: 'high' }), ['--model', 'claude-opus-4-5', '--effort', 'high']);
+  assert.deepEqual(claudeModelArgs({ model: 'opus' }), ['--model', 'opus']);
   assert.deepEqual(claudeModelArgs({ model: 'gpt-5', reasoning_effort: 'none' }), []);
 
   // Transcript parsing: wrappers, meta, sidechains, tool results and duplicates are left out.
@@ -115,13 +118,22 @@ async function main() {
   // Claude reads CLAUDE.md and .claude/; Copilot sessions do not get them.
   const agents = [{ name: 'Coder', description: 'Writes "code"', role: 'primary', persona: 'You write code.' }];
   const ws = prepareSessionWorkspace(claude.id, 'Claude', agents, 'token', { cli: 'claude' });
-  assert.match(fs.readFileSync(path.join(ws, 'CLAUDE.md'), 'utf8'), /@\.github\/copilot-instructions\.md/);
+  assert.match(fs.readFileSync(path.join(ws, 'CLAUDE.md'), 'utf8'), /^@AGENTS\.md$/m);
   assert.match(fs.readFileSync(path.join(ws, '.claude', 'agents', 'coder.md'), 'utf8'), /^---\nname: coder\n/);
   assert.ok(fs.existsSync(path.join(ws, '.claude', 'skills', 'ai-space-messages', 'SKILL.md')));
   prepareSessionWorkspace(claude.id, 'Claude', agents, 'token', { cli: 'copilot' });
   assert.equal(fs.existsSync(path.join(ws, 'CLAUDE.md')), false);
   assert.equal(fs.existsSync(path.join(ws, '.claude', 'agents')), false);
   assert.equal(fs.existsSync(path.join(ws, '.claude', 'skills')), false);
+
+  // Claude Code refuses an MCP server entry that lists its tools, and says nothing.
+  const { createFunction, setFunctionLink, syncFunctionsPlugin } = require('../src/nodes/functions');
+  for (const session of [claude, copilot]) {
+    const fn = createFunction({ name: `For ${session.name}`, tabId: getSession(session.id).tab_id });
+    setFunctionLink(fn.id, session.id);
+    const plugin = JSON.parse(fs.readFileSync(path.join(syncFunctionsPlugin(session.id), '.mcp.json'), 'utf8'));
+    assert.deepEqual(plugin.mcpServers['ai-space'].tools, session === claude ? undefined : ['*']);
+  }
 
   // The CLI locks only once a conversation exists; for Claude that means a saved transcript.
   assert.equal(isCliLocked({ cli: 'copilot', copilot_session_id: null }), false);
@@ -138,11 +150,55 @@ async function main() {
   assert.throws(() => setSessionMachine(claude.id, machine.id), /this computer only/);
   setSessionMachine(copilot.id, machine.id, 'workspace_tools');
 
-  // Background wakes and flows stay on Copilot for now.
-  updateSession(claude.id, { permission_mode: 'workspace_tools' });
-  const withAgents = { ...getSession(claude.id), agents: [] };
-  assert.throws(() => buildWakeArgs(withAgents, 'hi', ID), /Claude Code/);
-  assert.throws(() => buildAgentFlowCopilotArgs(withAgents, 'hi'), /Claude Code/);
+  // Background turns: a new conversation starts, a saved one resumes, the prompt is always last.
+  const claudeSession = { ...getSession(claude.id), agents: [], model: 'claude-opus-5.6' };
+  const FRESH = '99999999-2222-4333-8444-555555555555';
+  const started = buildWakeArgs(claudeSession, '--hi', FRESH);
+  assert.deepEqual(started.slice(0, 6), ['-p', '--output-format', 'stream-json', '--verbose', '--session-id', FRESH]);
+  assert.deepEqual(started.slice(-2), ['--', '--hi']);
+  assert.equal(started[started.indexOf('--model') + 1], 'claude-opus-5-6');
+  assert.equal(started[started.indexOf('--permission-mode') + 1], 'auto');
+  assert.ok(started.includes('--disallowedTools'));
+  assert.ok(buildWakeArgs(claudeSession, 'hi', ID).join(' ').includes(`--resume ${ID}`));
+  assert.throws(() => buildWakeArgs({ ...claudeSession, permission_mode: 'ask' }, 'hi', ID), /unattended/);
+  const flow = buildAgentFlowCopilotArgs(claudeSession, 'step');
+  assert.deepEqual(flow.slice(0, 3), ['-p', '--output-format', 'text']);
+  assert.ok(!flow.includes('--session-id'));
+
+  // Output: steps are reported, sub-agent steps are not, and errors become errors.
+  const steps: string[] = [];
+  let conversation = '';
+  const read = (events: unknown[]) => {
+    const reader = createClaudeOutputReader((text: string) => steps.push(text), (id: string) => { conversation = id; });
+    const text = events.map(line).join('\n');
+    reader.push(text.slice(0, 25)); reader.push(text.slice(25));
+    return reader.end();
+  };
+  assert.equal(read([
+    { type: 'system', subtype: 'init', session_id: ID },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'ls' } }] } },
+    { type: 'assistant', parent_tool_use_id: 't', message: { content: [{ type: 'tool_use', name: 'Read', input: {} }] } },
+    { type: 'result', subtype: 'success', is_error: false, result: 'Done' },
+  ]), 'Done');
+  assert.deepEqual(steps, ['Bash: ls']);
+  assert.equal(conversation, ID);
+  assert.throws(() => read([{ type: 'result', subtype: 'success', is_error: true, result: 'Not signed in' }]), /Not signed in/);
+  assert.throws(() => read([{ type: 'system', subtype: 'init' }]), /stopped before finishing/);
+
+  // The chat panel reads the same transcript.
+  const chat = readClaudeChatMessages(ID);
+  assert.equal(chat.status, 'available');
+  assert.equal(chat.messages[0].role, 'user');
+  assert.equal(readClaudeChatMessages(FRESH).status, 'empty');
+
+  // defaults.json makes Claude, its model and the project folder the default for new sessions.
+  process.env.CLI_MANAGER_DATA_DIR = root;
+  fs.writeFileSync(path.join(root, 'defaults.json'), JSON.stringify({ cli: 'claude', claudeModel: 'claude-opus-5-6', projectDirs: [root] }));
+  const byDefault = createSession('By default', 0, 0);
+  assert.equal(byDefault.cli, 'claude');
+  assert.deepEqual(JSON.parse(byDefault.allowed_dirs), [root]);
+  assert.deepEqual(claudeModelArgs({ model: null }), ['--model', 'claude-opus-5-6']);
+  assert.equal(createSession({ name: 'Copilot', cli: 'copilot' }).cli, 'copilot');
 
   fs.rmSync(root, { recursive: true, force: true });
   console.log('claude-cli tests passed');

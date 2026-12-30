@@ -4,10 +4,11 @@ import { v4 as uuid } from 'uuid';
 /**
  * Skills are reusable instruction files attached to a project.
  *
- * Copilot discovers them at `<workspace>/.github/skills/<slug>/SKILL.md`, the
- * same mechanism it uses for the agent files AI Space already writes. A skill
- * selected on a tab is written into every session workspace on that tab, so the
- * whole project gains the capability at once.
+ * The session's CLI finds them in its workspace, next to the agent files AI
+ * Space writes: Copilot in `.github/skills/<slug>/SKILL.md`, Claude Code in
+ * `.claude/skills/<slug>/SKILL.md`. A skill selected on a tab is written into
+ * every session workspace on that tab, so the whole project gains the
+ * capability at once.
  */
 
 export interface Skill {
@@ -25,7 +26,7 @@ export interface SkillFields {
   content?: string | null;
 }
 
-/** Directory name Copilot expects, kept unique across the library. */
+/** Directory name both CLIs expect, kept unique across the library. */
 export function skillSlug(name: string): string {
   return (
     name

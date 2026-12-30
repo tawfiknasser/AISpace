@@ -1,5 +1,6 @@
 import React from 'react';
-import type { ContextBlock, ContextBlocksResponse, LiveConversation } from '../../types';
+import { sessionCliName } from '../../lib/sessions/sessionCli';
+import type { ContextBlock, ContextBlocksResponse, LiveConversation, SessionCli } from '../../types';
 
 export function ConversationLatestDirection({ block }: { block: ContextBlock }) {
   const latest = block.turns[block.turns.length - 1];
@@ -23,7 +24,7 @@ export function SavedHistoryNotice({ history }: { history?: ContextBlocksRespons
   );
 }
 
-export default function ConversationLiveMessages({ live }: { live?: LiveConversation }) {
+export default function ConversationLiveMessages({ live, cli }: { live?: LiveConversation; cli?: SessionCli }) {
   return (
     <div className="max-w-4xl mx-auto space-y-3">
       {live?.status === 'unavailable' && (
@@ -53,7 +54,7 @@ export default function ConversationLiveMessages({ live }: { live?: LiveConversa
               className="rounded-lg border border-canvas-accent/30 bg-canvas-bg px-4 py-3">
               <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-canvas-muted">
                 <span className={message.role === 'user' ? 'text-canvas-accent' : 'text-emerald-400'}>
-                  {message.role === 'user' ? 'You' : 'Copilot'} · Recorded live
+                  {message.role === 'user' ? 'You' : sessionCliName(cli)} · Recorded live
                 </span>
                 <span>{message.timestamp ? new Date(message.timestamp).toLocaleString() : 'Timestamp unavailable'}</span>
                 {message.state === 'streaming' && <span>Stream fragments · may be incomplete</span>}

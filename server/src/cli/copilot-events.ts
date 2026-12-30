@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { spawnSync } from 'child_process';
+import { isClaudeConversationOpen } from './claude-history';
 import { getCopilotSession, getCopilotSessionsByCwd } from './copilot-store';
 
 /**
@@ -101,7 +102,7 @@ function validSessionId(id: string): boolean {
   return /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id);
 }
 
-function taskId(sessionId: string, callId: string): string {
+export function taskId(sessionId: string, callId: string): string {
   return `task:${encodeURIComponent(sessionId)}:${encodeURIComponent(callId)}`;
 }
 
@@ -157,12 +158,12 @@ export function getLiveSessionProcessId(copilotSessionId: string): number | null
   return livePids(copilotSessionId)[0] ?? null;
 }
 
-/** Whether Copilot is currently running for this session. */
-export function isSessionLive(copilotSessionId: string): boolean {
-  return getLiveSessionProcessId(copilotSessionId) !== null;
+/** Whether a CLI is currently running this conversation, in AI Space or in another window. */
+export function isSessionLive(conversationId: string): boolean {
+  return getLiveSessionProcessId(conversationId) !== null || isClaudeConversationOpen(conversationId) === true;
 }
 
-function truncate(value: unknown, max = 240): string | null {
+export function truncate(value: unknown, max = 240): string | null {
   if (value === null || value === undefined) return null;
   const text = typeof value === 'string' ? value : JSON.stringify(value);
   if (!text) return null;

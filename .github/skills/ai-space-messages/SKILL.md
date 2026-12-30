@@ -5,8 +5,8 @@ description: "Send, read, and answer AI Space messages between sessions joined b
 
 # AI Space messages
 
-Your session ID, token and API base are in your generated `AGENTS.md` or
-`.github/copilot-instructions.md`. In the examples, `AI_SPACE_API` and
+Your session ID, token and API base are in your generated instructions
+(`AGENTS.md`). In the examples, `AI_SPACE_API` and
 `AI_SPACE_TOKEN` are shell variables you set from those values. Never print the
 token in messages or documents.
 
@@ -54,14 +54,15 @@ How delivery works:
   the messages wait until it checks its inbox, unless it runs a **listener**.
 - **Listener (open terminals):** your workspace has
   `.github/ai-space/listen.sh` (Windows: `listen.ps1`). Start it with your
-  shell tool in async mode, attached (not detached), and don't wait for it. It
+  shell tool in the background, attached (not detached), as your generated
+  instructions say, and don't wait for it. It
   waits on `GET /api/agent/messages/wait` and costs nothing meanwhile. When a
-  message arrives it prints what to do and exits, and Copilot tells you it
+  message arrives it prints what to do and exits, and your AI CLI tells you it
   finished, even when you were idle. Then read your inbox, handle the messages,
   and start it again. AI Space asks you to start it when it opens your
   terminal and you can receive messages. Run one at a time. **Never** start it
-  in a background run (`copilot -p`, `[AI Space messages]` prompts, scheduled
-  agents, flow steps): the run would never end. If it prints "Not listening"
+  in a background run (your AI CLI started with `-p`, `[AI Space messages]`
+  prompts, scheduled agents, flow steps): the run would never end. If it prints "Not listening"
   or "already running", don't start it again. Without a listener, check your
   inbox when you start and after each finished step.
 - When AI Space wakes you, the prompt starts with `[AI Space messages]`.

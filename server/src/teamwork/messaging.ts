@@ -1,4 +1,4 @@
-import { CLAUDE_BACKGROUND_UNSUPPORTED } from '../cli/cli-support';
+import { buildClaudeBackgroundArgs } from '../cli/claude-run';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { randomUUID } from 'crypto';
 import { getDb } from '../db/db';
@@ -9,9 +9,10 @@ import {
 } from '../nodes/sessions/sessions';
 import { canSessionsRelate, getAllContextLinks } from '../relationships/context';
 import { isSessionLive } from '../cli/copilot-events';
+import { cliName } from '../cli/session-cli';
 import { getPrimaryAgentSlug, getWorkspaceDir } from '../nodes/sessions/session-workspace';
 import { resolveSessionPluginLaunch } from '../instructions/plugins';
-import { buildCopilotPermissionArgs, buildCopilotPluginArgs } from '../nodes/sessions/terminal-status';
+import { buildCopilotPermissionArgs, buildCopilotPluginArgs, claudeModelArgs } from '../nodes/sessions/terminal-status';
 import { executeWithCopilot, type AgentExecutor } from '../automation/scheduled-agents';
 import { hasRemoteTerminal } from '../machines/machines';
 import { listDocFolders } from '../nodes/documents/doc-folders';
@@ -592,7 +593,6 @@ export function wakeBlocker(session: SessionWithAgents): string | null {
     const busy = hooks?.conversationBusy?.(session.copilot_session_id);
     if (busy) return busy;
   }
-  if (session.cli === 'claude') return CLAUDE_BACKGROUND_UNSUPPORTED;
   return null;
 }
 
@@ -606,7 +606,7 @@ function queuedFor(sessionId: string): MessageRow[] {
   `).all(sessionId) as MessageRow[]);
 }
 
-const SILENT_FINISH = /Copilot finished without a report\.|model returned an empty response/;
+const SILENT_FINISH = /(?:Copilot|Claude) finished without a report\.|model returned an empty response/;
 
 /** Who a group chat post was sent to, from the reader's point of view. */
 function hubAudience(postId: string, readerId: string): string {
@@ -679,7 +679,6 @@ const UNSUPPORTED_EFFORT = /does not support reasoning effort|Reasoning effort "
 
 export function buildWakeArgs(session: SessionWithAgents, prompt: string, copilotSessionId: string): string[] {
   if (session.copilot_app_managed === 1) throw new Error('Copilot app sessions cannot be woken by AI Space.');
-  if (session.cli === 'claude') throw new Error(CLAUDE_BACKGROUND_UNSUPPORTED);
   const agentSlug = getPrimaryAgentSlug(session.agents.map((agent) => ({
     name: agent.agent_name,
     description: agent.agent_description,
@@ -688,6 +687,13 @@ export function buildWakeArgs(session: SessionWithAgents, prompt: string, copilo
     focus: agent.agent_focus,
     style: agent.agent_style,
   })));
+  if (session.cli === 'claude') {
+    return buildClaudeBackgroundArgs({
+      prompt, conversationId: copilotSessionId, agentSlug,
+      pluginDirs: resolveSessionPluginLaunch(session.id).dirs, modelArgs: claudeModelArgs(session),
+      permissions: { mode: session.permission_mode, noAskUser: true, allowedPaths: sessionAllowedDirs(session) },
+    });
+  }
   return [
     '-p', prompt,
     '--output-format', 'json', '--stream', 'off', '--no-color',
@@ -795,7 +801,7 @@ function startDelivery(session: SessionWithAgents, messages: MessageRow[]): void
 }
 
 /**
- * Run one background Copilot turn for a claimed delivery, in the session's own
+ * Run one background turn for a claimed delivery, in the session's own
  * conversation (a new one when it has none yet), and finish the delivery.
  */
 function runCopilotTurn(
@@ -814,6 +820,7 @@ function runCopilotTurn(
       hooks?.bindCopilotSession(session.id, id);
     };
     const run = (target: SessionWithAgents) => execute({
+      cli: target.cli,
       sessionId: session.id,
       args: buildWakeArgs(target, prompt, copilotSessionId!),
       cwd: getWorkspaceDir(session.id),
@@ -859,13 +866,12 @@ export function chatBlocker(session: SessionWithAgents): string | null {
   if (session.kind === 'document') return 'Documents cannot chat.';
   if (session.scheduled_agent_id) return 'This is a scheduled agent’s identity; run the agent instead.';
   if (session.copilot_app_managed === 1) return 'Managed by the Copilot app; chat with it there.';
-  if (session.cli === 'claude') return CLAUDE_BACKGROUND_UNSUPPORTED;
   const running = runningDeliveryFor(session.id);
   if (running) return running.kind === 'chat' ? 'Still answering your last prompt.' : 'Reading its messages now; send when it finishes.';
   if (hasRemoteTerminal(session.id)) return 'Open in a terminal on its machine; type there.';
   if (hasManagedTerminalRuntime(session)) return 'Open in a terminal; type there.';
   if (session.copilot_session_id && isSessionLive(session.copilot_session_id)) {
-    return 'Open in another Copilot window; type there.';
+    return `Open in another ${cliName(session.cli)} window; type there.`;
   }
   if (session.permission_mode === 'ask') {
     return 'Uses "Confirm sensitive actions", and nobody can approve actions in the background. Switch it to Automatic safety review, or open it in a terminal.';

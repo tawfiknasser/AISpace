@@ -2,12 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, MessagesSquare, Pause, Pencil, Pin, Play, Power, Send, Trash2, Undo2, UserPlus, Users, Volume2, VolumeX, X } from 'lucide-react';
 import { useStore } from '../../lib/state/store';
 import {
-  addHubMember, addTeamMember, createHubTask, fetchHubPosts, fetchReviewModels, setSessionModel, deleteHub, deleteHubDecision, hubTaskAction, pinHubDecision, postToHub, removeHubMember,
+  addHubMember, addTeamMember, createHubTask, fetchHubPosts, setSessionModel, deleteHub, deleteHubDecision, hubTaskAction, pinHubDecision, postToHub, removeHubMember,
   reviewHubPlan, setHubMemberMuted, setHubMemberProfile, shutdownHubMember, updateHub, type HubPatch,
 } from '../../lib/api/api';
-import type { HubPost, MessageHub } from '../../types';
+import type { HubPost, MessageHub, Session } from '../../types';
 import RightPanelFrame from './RightPanelFrame';
-import ModelSelect, { REASONING_EFFORTS } from '../common/ModelSelect';
+import { useCliModels } from '../../hooks/useCli';
+import { SESSION_CLI_INFO, sessionCliName } from '../../lib/sessions/sessionCli';
+import ModelSelect from '../common/ModelSelect';
 import CodespaceControls from '../sessions/CodespaceControls';
 import { TeamMemberForm } from '../dialogs/TeamMemberForm';
 import { PromptTemplatesButton } from '../dialogs/PromptTemplates';
@@ -138,6 +140,31 @@ function NumberField({ label, value, onSave }: { label: string; value: number; o
   );
 }
 
+/** A member's own model and reasoning effort, from the lists of the CLI it runs. */
+export function MemberModel({ name, session, busy, onSave }: {
+  name: string; session: Session; busy: boolean; onSave: (settings: { model?: string; reasoning_effort?: string }) => void;
+}) {
+  const cli = session.cli ?? 'copilot';
+  const models = useCliModels(cli);
+  const { reasoningEfforts, autoModel } = SESSION_CLI_INFO[cli];
+  const effort = session.reasoning_effort ?? '';
+  const small = 'min-w-0 rounded border border-canvas-border bg-canvas-bg px-1 py-0 text-[9px] text-canvas-muted focus:border-purple-400 focus:outline-none';
+  return (
+    <div className="basis-full flex items-center gap-1 pl-3 text-[9px] text-canvas-muted">
+      <ModelSelect aria-label={`${name} model`} cli={cli} value={session.model ?? ''} models={models} empty="Not set (keeps last model)"
+        title={`${sessionCliName(cli)} keeps a session's last model, so clearing this does not switch back. Pick ${autoModel ? 'auto or a model' : 'a model'} to change it.`}
+        disabled={busy} onChange={(model) => onSave({ model })} className={`${small} max-w-[150px]`} />
+      <select aria-label={`${name} reasoning effort`} value={effort} disabled={busy}
+        title="Reasoning effort. If the model does not offer it, AI Space drops it on the next wake."
+        onChange={(e) => onSave({ reasoning_effort: e.target.value })} className={`${small} max-w-[90px]`}>
+        <option value="">Effort: not set</option>
+        {effort && !reasoningEfforts.includes(effort) && <option value={effort}>{effort}</option>}
+        {reasoningEfforts.map((level) => <option key={level} value={level}>{level}</option>)}
+      </select>
+    </div>
+  );
+}
+
 export default function HubPanel() {
   const hubId = useStore((state) => state.hubId);
   const messaging = useStore((state) => state.messaging);
@@ -147,7 +174,6 @@ export default function HubPanel() {
   const upsertHub = useStore((state) => state.upsertHub);
   const storeSession = useStore((state) => state.updateSession);
   const machines = useStore((state) => state.machines);
-  const [models, setModels] = useState<string[]>([]);
   const hub: MessageHub | undefined = messaging?.hubs?.find((candidate) => candidate.id === hubId);
   const [tab, setTab] = useState<'chat' | 'tasks' | 'decisions'>('chat');
   const [error, setError] = useState<string | null>(null);
@@ -165,13 +191,6 @@ export default function HubPanel() {
   const [memberForm, setMemberForm] = useState<string | null>(null);
   useEffect(() => { setMemberForm(null); }, [hub?.id]);
   useEffect(() => { setGoal(hub?.goal ?? ''); setName(hub?.name ?? ''); }, [hub?.id, hub?.goal, hub?.name]);
-  const isTeam = hub?.is_team === true;
-  useEffect(() => {
-    if (!isTeam) return;
-    let live = true;
-    fetchReviewModels().then((list) => { if (live) setModels(list ?? []); }).catch(() => {});
-    return () => { live = false; };
-  }, [isTeam]);
 
   const candidates = useMemo(() => {
     if (!hub) return [];
@@ -394,26 +413,13 @@ export default function HubPanel() {
                       .catch((err) => setError(err instanceof Error ? err.message : String(err)))
                       .finally(() => setBusy(false));
                   };
-                  const small = 'min-w-0 rounded border border-canvas-border bg-canvas-bg px-1 py-0 text-[9px] text-canvas-muted focus:border-purple-400 focus:outline-none';
-                  return (
-                    <div className="basis-full flex items-center gap-1 pl-3 text-[9px] text-canvas-muted">
-                      <ModelSelect aria-label={`${member.name} model`} value={session.model ?? ''} models={models} empty="Not set (keeps last model)"
-                        title="Copilot keeps a session's last model, so clearing this does not switch back. Pick auto or a model to change it."
-                        disabled={busy} onChange={(model) => save({ model })} className={`${small} max-w-[150px]`} />
-                      <select aria-label={`${member.name} reasoning effort`} value={session.reasoning_effort ?? ''} disabled={busy}
-                        title="Reasoning effort. If the model does not offer it, AI Space drops it on the next wake."
-                        onChange={(e) => save({ reasoning_effort: e.target.value })} className={`${small} max-w-[90px]`}>
-                        <option value="">Effort: not set</option>
-                        {REASONING_EFFORTS.map((level) => <option key={level} value={level}>{level}</option>)}
-                      </select>
-                    </div>
-                  );
+                  return <MemberModel name={member.name} session={session} busy={busy} onSave={save} />;
                 })()}
               </li>
             ))}
           </ul>
           {team && !closed && hub.lead_session_id && (memberForm === 'new' ? (
-            <TeamMemberForm mode="add" busy={busy} models={models} onCancel={() => setMemberForm(null)}
+            <TeamMemberForm mode="add" busy={busy} cli={sessions.find((session) => session.id === hub.lead_session_id)?.cli} onCancel={() => setMemberForm(null)}
               onSubmit={(draft) => run(async () => {
                 const result = await addTeamMember(hub.id, {
                   name: draft.name.trim(), role: draft.role.trim(), instructions: draft.instructions.trim() || undefined, model: draft.model || undefined,

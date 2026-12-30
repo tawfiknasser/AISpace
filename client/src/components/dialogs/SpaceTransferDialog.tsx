@@ -135,7 +135,7 @@ function ExportDialog({ tabId, onClose }: { tabId: string; onClose: () => void }
       )}
     >
       <p className="mb-3 rounded-lg border border-canvas-border bg-canvas-bg px-3 py-2 text-[11px] text-canvas-muted">
-        Never in the file: chat history, Copilot session ids, tokens, session folders and repos, group chat posts and run history. Trigger paths, commands and repos go in only if you tick them.
+        Never in the file: chat history, AI session ids, tokens, session folders and repos, group chat posts and run history. Trigger paths, commands and repos go in only if you tick them.
       </p>
       {!choices && !error && <p className="text-canvas-muted">Loading…</p>}
       {choices && choices.nodes.length === 0 && <p className="text-canvas-muted">This space is empty. The file will hold only its settings.</p>}

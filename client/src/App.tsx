@@ -18,6 +18,7 @@ import SpaceTransferDialog from './components/dialogs/SpaceTransferDialog';
 import PatternLibrary from './components/dialogs/PatternLibrary';
 import { useStore } from './lib/state/store';
 import { useWebSocket } from './hooks/useWebSocket';
+import { loadDefaultCli } from './hooks/useCli';
 import { syncCopilotApp } from './lib/api/api';
 
 export default function App() {
@@ -45,6 +46,9 @@ export default function App() {
 
     void syncCopilotApp(activeCopilotSessionId).catch(() => null);
   }, []);
+
+  // Known before the first dialog opens, so none of them shows the wrong CLI first.
+  useEffect(() => { void loadDefaultCli(); }, []);
 
   // Links in Teams/email messages open the run: /?scheduledRun=<id>
   useEffect(() => {

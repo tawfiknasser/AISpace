@@ -1,12 +1,13 @@
 import type { RequestHandler } from 'express';
 import { getDb } from '../db/db';
 import { pidAlive, parseStoredTime } from '../system/maintenance';
-import { readSessionActivity, type ActivityEvent } from '../nodes/sessions/session-activity';
+import { readCliActivity, type ActivityEvent } from '../nodes/sessions/session-activity';
 import type { SessionWithAgents } from '../nodes/sessions/sessions';
+import { sessionCli } from '../cli/session-cli';
 
 /**
  * The patrol ship's quality check for one node on the map. Every check reads
- * what AI Space already knows (the session row, its messages and its Copilot
+ * what AI Space already knows (the session row, its messages and its CLI's
  * activity log); nothing is sent to an AI model.
  */
 export type PatrolState = 'pass' | 'warn' | 'fail';
@@ -127,7 +128,7 @@ export interface PatrolInput {
   statusSince: number | null;
   /** null when the terminal process is not tracked here (remote, app-managed or closed). */
   processAlive: boolean | null;
-  /** Copilot activity, oldest first; null when there is no readable log. */
+  /** The CLI's activity, oldest first; null when there is no readable log. */
   activity: Pick<ActivityEvent, 'kind' | 'state' | 'timestamp' | 'title'>[] | null;
   failedDeliveries: { count: number; lastError: string | null };
   queuedMessages: { count: number; oldest: number | null };
@@ -258,7 +259,7 @@ export function inspectSession(input: PatrolInput, settings: PatrolSettings = DE
 
 export async function patrolSession(
   session: SessionWithAgents,
-  readActivity: typeof readSessionActivity = readSessionActivity,
+  readActivity: typeof readCliActivity = readCliActivity,
   now = Date.now(),
   settings: PatrolSettings = readPatrolSettings(session.tab_id),
 ): Promise<PatrolReport> {
@@ -279,7 +280,7 @@ export async function patrolSession(
   const tracked = !session.machine_id && session.terminal_process_id && session.terminal_runtime_state !== 'inactive';
   let activity: PatrolInput['activity'] = null;
   if (session.kind !== 'document' && session.copilot_session_id) {
-    const read = await readActivity(session.copilot_session_id);
+    const read = await readActivity(session.copilot_session_id, sessionCli(session));
     if (read.status !== 'unavailable') activity = read.events;
   }
   return inspectSession({

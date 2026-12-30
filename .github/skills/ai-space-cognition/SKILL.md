@@ -16,7 +16,7 @@ Every node and relationship should serve the user's actual goal.
 
 ## Orient before acting
 
-Read this session's generated `AGENTS.md` or `.github/copilot-instructions.md`.
+Read this session's generated instructions (`AGENTS.md`).
 They give your session ID, access token, API base, project brief, repositories,
 and any role or delegation restrictions. Use those values, not another
 session's credentials. Never print tokens in reports, documents, or prompts to
@@ -230,7 +230,7 @@ Give each worker a clear goal, necessary inputs, expected output, and a finish
 condition. Prompts accept up to 16 KB; share larger material through documents.
 The worker receives its generated workspace instructions, cognition skill,
 project context, and permitted relationships. Forks also keep their assigned
-agent roles and plugins. The normal Copilot runtime executes the task.
+agent roles and plugins. The worker's own AI CLI executes the task.
 
 - Current runs: `GET /api/agent/cognition/runs` (up to 25 recent accessible runs).
 - Run state and result: `GET /api/agent/cognition/runs/<runId>`.

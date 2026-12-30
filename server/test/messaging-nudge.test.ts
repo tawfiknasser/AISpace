@@ -1,3 +1,4 @@
+import './copilot-installed';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -80,6 +81,17 @@ async function main() {
   nudgeIdleTerminals();
   await sleep(50);
   check('a session with no open terminal is not reminded', typed.length === 3);
+
+  // Claude's input box cannot be read safely, so nothing is typed into it or promised.
+  const delta = createSession({ name: 'Delta', cli: 'claude' });
+  createChannel({ sourceSessionId: alpha.id, targetSessionId: delta.id });
+  markSessionTerminalObserved(delta.id, markSessionTerminalStarted(delta.id, undefined, { windowId: 78 }).terminal_launch_generation, 'waiting');
+  sendMessage({ fromSessionId: alpha.id, to: delta.id, body: 'Hello' });
+  await sleep(1100);
+  nudgeIdleTerminals();
+  await sleep(50);
+  check('a Claude terminal is not typed into', typed.length === 3);
+  check('and the session says when it reads the message', /checks its inbox or after you close it/.test(wakeBlocker(getSession(delta.id)) ?? ''));
 
   stopMessaging();
   closeDb();

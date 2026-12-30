@@ -2,15 +2,21 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { RequestHandler } from 'express';
+import { findClaudeTranscript } from '../../cli/claude-history';
+import { TranscriptTail, claudeSubagentFiles, parseTranscriptLine } from '../../cli/claude-transcript';
+import { cliName, sessionCli, type SessionCli } from '../../cli/session-cli';
 
 /**
- * Token usage of one Copilot session, read from its `events.jsonl`.
+ * Token usage of one session, read from the log its CLI writes.
  *
  * Copilot writes a `session.usage_record` for every model call (sub-agents
  * included), so tokens and calls are the sum of those records, each counted
  * once. After each user request it also writes a cumulative
  * `session.usage_checkpoint`; premium requests and AI credits come from the
  * newest one, plus the credits of calls made after it.
+ *
+ * Claude saves the usage of a model call with each block of its reply, and
+ * sub-agents in files of their own. It has no premium requests or AI credits.
  *
  * Logs grow to tens of megabytes, so each file is read once and then only its
  * new bytes are read on later requests.
@@ -134,6 +140,14 @@ function modelEntry(totals: Totals, model: string) {
   return entry;
 }
 
+function addCalls(totals: Totals, model: string, calls: number, tokens: UsageTokens): void {
+  totals.calls += calls;
+  addTokens(totals.tokens, tokens);
+  const entry = modelEntry(totals, model);
+  entry.calls += calls;
+  addTokens(entry.tokens, tokens);
+}
+
 function applyCheckpoint(state: UsageState, data: any, at: string | null): void {
   if (typeof data?.totalPremiumRequests === 'number') state.premiumRequests = data.totalPremiumRequests;
   if (typeof data?.totalNanoAiu === 'number') {
@@ -168,17 +182,13 @@ function applyRecord(state: UsageState, data: any, at: string | null): void {
         return flat;
       })();
   const totals = state.totals;
-  totals.calls += 1;
-  addTokens(totals.tokens, tokens);
   if (usage.copilotUsage?.totalNanoAiu !== undefined) {
     const nano = count(usage.copilotUsage.totalNanoAiu);
     state.hasCredits = true;
     totals.nanoAiu += nano;
     state.nanoAiuSinceCheckpoint += nano;
   }
-  const entry = modelEntry(totals, typeof usage.model === 'string' ? usage.model : 'unknown');
-  entry.calls += 1;
-  addTokens(entry.tokens, tokens);
+  addCalls(totals, typeof usage.model === 'string' ? usage.model : 'unknown', 1, tokens);
   state.lastAt = at ?? state.lastAt;
 }
 
@@ -270,11 +280,61 @@ export async function readSessionUsage(copilotSessionId: string, stateDir = defa
   return work;
 }
 
-type UsageSessionLookup = (id: string) => { copilot_session_id: string | null } | undefined | null;
+interface ClaudeUsageFile { tail: TranscriptTail; state: UsageState }
+const MAX_CLAUDE_CONVERSATIONS = 30;
+const claudeCache = new Map<string, Map<string, ClaudeUsageFile>>();
+
+function applyClaudeLine(state: UsageState, line: string): void {
+  if (!line.includes('"usage"')) return;
+  const entry = parseTranscriptLine(line);
+  const message = entry?.type === 'assistant' ? entry.message : null;
+  // Claude writes messages of its own, such as API errors, as `<synthetic>`.
+  if (!message?.usage || typeof message.usage !== 'object' || message.model === '<synthetic>') return;
+  // One reply is saved as several lines that all carry its usage.
+  const key = message.id ?? entry!.uuid;
+  if (typeof key === 'string') {
+    if (state.seen.has(key)) return;
+    state.seen.add(key);
+  }
+  const tokens = zeroTokens();
+  addToken(tokens, 'input', count(message.usage.input_tokens));
+  addToken(tokens, 'cache_read', count(message.usage.cache_read_input_tokens));
+  addToken(tokens, 'cache_write', count(message.usage.cache_creation_input_tokens));
+  addToken(tokens, 'output', count(message.usage.output_tokens));
+  addCalls(state.totals, typeof message.model === 'string' ? message.model : 'unknown', 1, tokens);
+  if (typeof entry!.timestamp === 'string') state.lastAt = entry!.timestamp;
+}
+
+export async function readClaudeSessionUsage(conversationId: string): Promise<SessionUsage> {
+  const transcript = findClaudeTranscript(conversationId);
+  if (!transcript) return unavailableUsage('Claude has not saved this conversation yet.');
+  const files = claudeCache.get(conversationId) ?? new Map<string, ClaudeUsageFile>();
+  claudeCache.delete(conversationId);
+  claudeCache.set(conversationId, files);
+  if (claudeCache.size > MAX_CLAUDE_CONVERSATIONS) claudeCache.delete(claudeCache.keys().next().value!);
+
+  const all = emptyState();
+  for (const file of [transcript, ...claudeSubagentFiles(transcript).map((agent) => agent.file)]) {
+    const known = files.get(file) ?? { tail: new TranscriptTail(), state: emptyState() };
+    files.set(file, known);
+    known.tail.read(file, (line) => applyClaudeLine(known.state, line), () => { known.state = emptyState(); });
+    const { totals, lastAt } = known.state;
+    for (const [model, entry] of totals.models) addCalls(all.totals, model, entry.calls, entry.tokens);
+    if (lastAt && (!all.lastAt || Date.parse(lastAt) > Date.parse(all.lastAt))) all.lastAt = lastAt;
+  }
+  return summarize(all);
+}
+
+const USAGE_READERS: Record<SessionCli, (conversationId: string) => Promise<SessionUsage>> = {
+  copilot: (id) => readSessionUsage(id),
+  claude: readClaudeSessionUsage,
+};
+
+type UsageSessionLookup = (id: string) => { cli?: SessionCli; copilot_session_id: string | null } | undefined | null;
 
 export function createSessionUsageHandler(
   getSession: UsageSessionLookup,
-  read: (copilotId: string) => Promise<SessionUsage> = readSessionUsage
+  read: (conversationId: string, cli: SessionCli) => Promise<SessionUsage> = (id, cli) => USAGE_READERS[cli](id)
 ): RequestHandler {
   return async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -288,11 +348,11 @@ export function createSessionUsageHandler(
       return;
     }
     if (!session.copilot_session_id) {
-      res.json(unavailableUsage('This session has not started Copilot yet.'));
+      res.json(unavailableUsage(`This session has not started ${cliName(sessionCli(session))} yet.`));
       return;
     }
     try {
-      res.json(await read(session.copilot_session_id));
+      res.json(await read(session.copilot_session_id, sessionCli(session)));
     } catch {
       res.status(503).json({ error: 'Could not read session usage. Please retry.' });
     }

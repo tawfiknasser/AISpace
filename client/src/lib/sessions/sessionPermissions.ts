@@ -1,10 +1,12 @@
-import type { PermissionMode, Session } from '../../types';
+import type { PermissionMode, Session, SessionCli } from '../../types';
+import { SESSION_CLI_INFO, sessionCliName } from './sessionCli';
 
 export interface PermissionOption {
   value: PermissionMode;
   label: string;
   shortLabel: string;
-  description: string;
+  /** In the words of the CLI that will run; null while it is not known yet. */
+  description: (cli: SessionCli | null) => string;
   risk: 'safe' | 'experimental' | 'elevated' | 'full';
   capabilities: {
     tools: string;
@@ -18,7 +20,7 @@ export const PERMISSION_OPTIONS: PermissionOption[] = [
     value: 'ask',
     label: 'Confirm sensitive actions',
     shortLabel: 'Confirm actions',
-    description: 'Copilot asks before sensitive commands, edits, websites, or access outside its workspace.',
+    description: (cli) => `${cli ? sessionCliName(cli) : 'The AI'} asks before sensitive commands, edits, websites, or access outside its workspace.`,
     risk: 'safe',
     capabilities: {
       tools: 'Ask first',
@@ -30,7 +32,7 @@ export const PERMISSION_OPTIONS: PermissionOption[] = [
     value: 'assisted',
     label: 'Automatic safety review',
     shortLabel: 'Safety review',
-    description: 'An experimental safety judge evaluates permission requests automatically.',
+    description: () => 'An experimental safety judge evaluates permission requests automatically.',
     risk: 'experimental',
     capabilities: {
       tools: 'Auto-reviewed',
@@ -42,7 +44,7 @@ export const PERMISSION_OPTIONS: PermissionOption[] = [
     value: 'workspace_tools',
     label: 'Workspace access',
     shortLabel: 'Workspace',
-    description: 'Commands and edits run without approval; websites, temporary files, and outside paths remain protected.',
+    description: () => 'Commands and edits run without approval; websites, temporary files, and outside paths remain protected.',
     risk: 'elevated',
     capabilities: {
       tools: 'Allowed',
@@ -54,7 +56,7 @@ export const PERMISSION_OPTIONS: PermissionOption[] = [
     value: 'workspace_tools_network',
     label: 'Workspace and internet',
     shortLabel: 'Workspace + internet',
-    description: 'Commands, edits, and websites run without approval; temporary files and outside paths remain protected.',
+    description: () => 'Commands, edits, and websites run without approval; temporary files and outside paths remain protected.',
     risk: 'elevated',
     capabilities: {
       tools: 'Allowed',
@@ -66,7 +68,7 @@ export const PERMISSION_OPTIONS: PermissionOption[] = [
     value: 'full_access',
     label: 'Full computer access',
     shortLabel: 'Full access',
-    description: 'Equivalent to --yolo: unrestricted tools, filesystem paths, and websites.',
+    description: (cli) => `${cli ? `Equivalent to ${SESSION_CLI_INFO[cli].fullAccessFlag}: u` : 'U'}nrestricted tools, filesystem paths, and websites.`,
     risk: 'full',
     capabilities: {
       tools: 'Allowed',

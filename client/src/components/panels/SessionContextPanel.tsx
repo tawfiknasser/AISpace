@@ -36,6 +36,7 @@ import {
   permissionOption,
   PERMISSION_OPTIONS,
 } from '../../lib/sessions/sessionPermissions';
+import { sessionCliName } from '../../lib/sessions/sessionCli';
 import { useStore } from '../../lib/state/store';
 import RightPanelFrame from './RightPanelFrame';
 import SubagentGraph from '../graph/SubagentGraph';
@@ -95,15 +96,16 @@ function leadLine(
   copilotSummary: string | null,
   summaryLoading: boolean
 ): string {
+  const cliName = sessionCliName(session.cli);
   if (!session.copilot_session_id) {
-    return `I’m ${session.name}, ${session.status}, in ${projectPhrase(tab)}. I don’t have a bound Copilot conversation yet, so there is no live work summary.`;
+    return `I’m ${session.name}, ${session.status}, in ${projectPhrase(tab)}. I don’t have a bound ${cliName} conversation yet, so there is no live work summary.`;
   }
   if (summaryLoading) {
-    return `I’m ${session.name}, ${session.status}, in ${projectPhrase(tab)}. I’m loading what the linked Copilot session has been doing.`;
+    return `I’m ${session.name}, ${session.status}, in ${projectPhrase(tab)}. I’m loading what the linked ${cliName} session has been doing.`;
   }
   const doing = copilotSummary
     ? firstUsefulSentence(copilotSummary)
-    : 'The linked Copilot session has no summary yet.';
+    : `The linked ${cliName} session has no summary yet.`;
   return `I’m ${session.name}, ${session.status}, in ${projectPhrase(tab)}. ${doing}`;
 }
 
@@ -296,12 +298,12 @@ const PANEL_VIEW_LABELS: Record<PanelView, string> = {
   context: 'Context',
   setup: 'Setup',
 };
-const PANEL_VIEW_HINTS: Record<PanelView, string> = {
+const panelViewHints = (cliName: string): Record<PanelView, string> => ({
   chat: 'Talk to this session',
-  overview: 'Status, agents, Copilot work, usage and sub-agents',
+  overview: `Status, agents, ${cliName} work, usage and sub-agents`,
   context: 'Project brief, instruction files, container and inherited context',
   setup: 'Permissions, CLI, machine, plugins, injectors and skills',
-};
+});
 const PANEL_VIEW_ICONS: Record<PanelView, React.ReactNode> = {
   chat: <MessageSquare size={12} />,
   overview: <LayoutDashboard size={12} />,
@@ -518,6 +520,7 @@ export default function SessionContextPanel() {
   };
 
   if (!session) return null;
+  const cliName = sessionCliName(session.cli);
   const chatAvailable = session.kind !== 'document';
   const shownView = shownPanelView(view, chatAvailable);
   const externallyManaged = session.copilot_app_managed === 1;
@@ -543,7 +546,7 @@ export default function SessionContextPanel() {
             type="button"
             role="tab"
             aria-selected={shownView === id}
-            title={PANEL_VIEW_HINTS[id]}
+            title={panelViewHints(cliName)[id]}
             onClick={() => setView(id)}
             className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 pb-2 text-xs ${
               shownView === id
@@ -610,15 +613,16 @@ export default function SessionContextPanel() {
           </div>
         </Section>
 
-        <Section icon={<Bot size={12} className="text-canvas-accent" />} title="Copilot work">
+        <Section icon={<Bot size={12} className="text-canvas-accent" />} title={`${cliName} work`}>
           {!session.copilot_session_id ? (
             <p className="text-[11px] text-canvas-muted leading-snug">
-              No Copilot session is bound yet. Link one from the Session Manager to show what
-              this session has actually been doing.
+              {session.cli && session.cli !== 'copilot'
+                ? `No ${cliName} session is bound yet. What it has been doing shows here once it runs.`
+                : 'No Copilot session is bound yet. Link one from the Session Manager to show what this session has actually been doing.'}
             </p>
           ) : summaryLoading ? (
             <p className="flex items-center gap-2 text-[11px] text-canvas-muted">
-              <Loader2 size={12} className="animate-spin" /> Loading Copilot summary…
+              <Loader2 size={12} className="animate-spin" /> Loading {cliName} summary…
             </p>
           ) : summaryError ? (
             <p className="text-[11px] text-red-400 leading-snug">{summaryError}</p>
@@ -628,7 +632,7 @@ export default function SessionContextPanel() {
             </p>
           ) : (
             <p className="text-[11px] text-canvas-muted italic">
-              The linked Copilot session does not have a summary yet.
+              The linked {cliName} session does not have a summary yet.
             </p>
           )}
         </Section>
@@ -818,7 +822,7 @@ export default function SessionContextPanel() {
               </select>
             </label>
             <p className={session.permission_mode === 'full_access' ? 'text-red-300' : 'text-canvas-muted'}>
-              {permissionOption(session.permission_mode).description}
+              {permissionOption(session.permission_mode).description(session.cli ?? 'copilot')}
             </p>
             <label className={`flex items-start gap-2 rounded-md border border-canvas-border bg-canvas-bg px-2.5 py-2 ${
               externallyManaged ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
@@ -835,7 +839,7 @@ export default function SessionContextPanel() {
               <span>
                 <span className="block text-canvas-text">Work without clarification questions</span>
                 <span className="mt-0.5 block text-[10px] text-canvas-muted">
-                  Copilot makes reasonable decisions instead of pausing to ask. Permission rules still apply.
+                  {cliName} makes reasonable decisions instead of pausing to ask. Permission rules still apply.
                 </span>
               </span>
             </label>

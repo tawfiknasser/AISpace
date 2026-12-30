@@ -16,6 +16,7 @@ import {
   ConversationRefresh, conversationContentKey,
   reconcileConversationExpansion, retainConversationSnapshot,
 } from '../../lib/sessions/conversationTimeline';
+import { sessionCliName } from '../../lib/sessions/sessionCli';
 import { PHONE_SHEET_BACKDROP, PHONE_SHEET_PANEL } from '../../lib/state/responsive';
 
 function formatTime(value: string): string {
@@ -32,6 +33,7 @@ export default function ContextTimeline() {
     sessions, containers, setActiveSession, timelineInvalidations, realtimeEpoch,
   } = useStore();
   const session = sessions.find((item) => item.id === contextTimelineSessionId);
+  const cliName = sessionCliName(session?.cli);
   const isolated = containers.some(
     (container) => container.id === session?.container_id && container.kind === 'boundary'
   );
@@ -274,7 +276,7 @@ export default function ContextTimeline() {
             <div className="h-full flex items-center justify-center text-center">
               <div>
                 <Clock size={28} className="mx-auto mb-3 text-canvas-muted" />
-                <p className="text-sm text-canvas-text">No Copilot conversation is linked yet.</p>
+                <p className="text-sm text-canvas-text">No {cliName} conversation is linked yet.</p>
                 <p className="mt-1 text-xs text-canvas-muted">
                   Open this session’s terminal, then return when its first turn is recorded.
                 </p>
@@ -408,7 +410,7 @@ export default function ContextTimeline() {
                                     )}
                                     {turn.assistant_response && (
                                       <div>
-                                        <div className="text-[9px] uppercase font-semibold text-emerald-400">Copilot</div>
+                                        <div className="text-[9px] uppercase font-semibold text-emerald-400">{cliName}</div>
                                         <p className="mt-0.5 text-xs text-canvas-muted whitespace-pre-wrap">{turn.assistant_response}</p>
                                       </div>
                                     )}
@@ -439,11 +441,11 @@ export default function ContextTimeline() {
               No live messages right now. New messages show here while they are recorded, then move to Blocks once saved.
             </p>
           )}
-          <ConversationLiveMessages live={live} />
+          <ConversationLiveMessages live={live} cli={session.cli} />
           </>}
           </div>
           <div id="context-timeline-activity" hidden={view !== 'activity'}>
-            {view === 'activity' && <SessionActivityView key={session.id} sessionId={session.id} />}
+            {view === 'activity' && <SessionActivityView key={session.id} sessionId={session.id} cli={session.cli} />}
           </div>
         </div>
       </div>

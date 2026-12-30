@@ -13,9 +13,12 @@
  *   login, -zsh, sleep            -> shell running a command    -> 'running'
  */
 
+import { cliDefaults } from '../../cli/cli-defaults';
+import { isClaudeModel } from '../../cli/cli-support';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import type { SessionCli } from '../../cli/session-cli';
 
 const SHELL_PROCESSES = new Set([
   'login', 'zsh', '-zsh', 'bash', '-bash', 'sh', '-sh',
@@ -193,8 +196,9 @@ export function buildClaudePermissionArgs(
 export function claudeModelArgs(session: { model?: string | null; reasoning_effort?: string | null } | null | undefined): string[] {
   if (!session) return [];
   const args: string[] = [];
-  const model = session.model?.trim();
-  if (model && /^claude-[\w.-]+$/.test(model)) args.push('--model', model.replace(/\./g, '-'));
+  const own = session.model?.trim();
+  const model = own && isClaudeModel(own) ? own : cliDefaults().claudeModel;
+  if (model) args.push('--model', model.replace(/\./g, '-'));
   const effort = session.reasoning_effort;
   if (effort && ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) args.push('--effort', effort);
   return args;
@@ -404,7 +408,7 @@ export function buildWindowsTerminalArgs(
   title: string,
   workspaceDir: string,
   copilotArgs: readonly string[],
-  executable: 'copilot' | 'claude' = 'copilot'
+  executable: SessionCli = 'copilot'
 ): string[] {
   assertWindowsRuntimeId(runtimeId);
   const argumentList = copilotArgs.map(powershellQuote).join(', ');

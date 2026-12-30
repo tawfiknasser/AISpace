@@ -1,5 +1,7 @@
 import fs from 'fs';
 import { claudeConversationExists } from '../../cli/claude-history';
+import { sessionCli, type SessionCli } from '../../cli/session-cli';
+import { cliDefaults } from '../../cli/cli-defaults';
 import path from 'path';
 import { getDb } from '../../db/db';
 import { findFreeSpot } from '../../projects/map-space';
@@ -62,17 +64,6 @@ export interface Session {
   position_y: number;
   created_at: string;
   updated_at: string;
-}
-
-export const SESSION_CLIS = ['copilot', 'claude'] as const;
-export type SessionCli = typeof SESSION_CLIS[number];
-
-export function isSessionCli(value: unknown): value is SessionCli {
-  return typeof value === 'string' && (SESSION_CLIS as readonly string[]).includes(value);
-}
-
-export function sessionCli(session: Pick<Session, 'cli'> | null | undefined): SessionCli {
-  return session?.cli === 'claude' ? 'claude' : 'copilot';
 }
 
 /**
@@ -473,6 +464,8 @@ export function createSession(
   const options: CreateSessionOptions = typeof nameOrOptions === 'string'
     ? { name: nameOrOptions, posX, posY, tabId }
     : nameOrOptions;
+  const defaults = cliDefaults();
+  const cli = options.cli ?? defaults.cli;
   const id = uuid();
   const x = options.posX ?? 100 + Math.random() * 400;
   const y = options.posY ?? 100 + Math.random() * 300;
@@ -493,8 +486,9 @@ export function createSession(
     tab,
     options.permissionMode ?? 'ask',
     options.noAskUser ? 1 : 0,
-    options.cli ?? 'copilot'
+    cli
   );
+  if (cli === 'claude' && defaults.projectDirs.length) setSessionAllowedDirs(id, defaults.projectDirs);
 
   return getSession(id)!;
 }

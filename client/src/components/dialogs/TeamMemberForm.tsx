@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { BookmarkPlus } from 'lucide-react';
 import { createAgent } from '../../lib/api/api';
 import { useStore } from '../../lib/state/store';
-import type { Agent } from '../../types';
+import type { Agent, SessionCli } from '../../types';
+import { useCliModels } from '../../hooks/useCli';
 import ModelSelect from '../common/ModelSelect';
 import { PromptTemplatesButton } from './PromptTemplates';
 
@@ -85,18 +86,20 @@ interface FormProps {
   /** Adding a new teammate asks for a name and a model; editing changes only role and instructions. */
   mode: 'add' | 'edit';
   initial?: MemberDraft;
-  models?: string[];
+  /** The CLI a new teammate runs, for its model list. */
+  cli?: SessionCli;
   busy: boolean;
   onSubmit: (draft: MemberDraft & { model: string }) => void;
   onCancel: () => void;
 }
 
 /** The team panel form to add a teammate or change what a member does. */
-export function TeamMemberForm({ mode, initial, models = [], busy, onSubmit, onCancel }: FormProps) {
+export function TeamMemberForm({ mode, initial, cli = 'copilot', busy, onSubmit, onCancel }: FormProps) {
   const [draft, setDraft] = useState<MemberDraft>(initial ?? { name: '', role: '', instructions: '' });
   const [model, setModel] = useState('');
   const set = (patch: Partial<MemberDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const adding = mode === 'add';
+  const models = useCliModels(adding ? cli : null);
   return (
     <form aria-label={adding ? 'Add teammate' : 'Edit member'} className="basis-full mt-1 space-y-1.5 rounded border border-purple-400/30 bg-canvas-bg/60 p-2"
       onSubmit={(event) => { event.preventDefault(); onSubmit({ ...draft, model }); }}>
@@ -112,7 +115,7 @@ export function TeamMemberForm({ mode, initial, models = [], busy, onSubmit, onC
       <PromptTemplatesButton value={draft.instructions} onChange={(text) => set({ instructions: text.slice(0, MAX_INSTRUCTIONS) })} />
       <p className="text-[10px] text-canvas-muted">{draft.instructions.length}/{MAX_INSTRUCTIONS} · Changes apply from its next turn.</p>
       {adding && (
-        <ModelSelect aria-label="Teammate model" value={model} models={models} empty="Same as the lead" onChange={setModel} className={input} />
+        <ModelSelect aria-label="Teammate model" cli={cli} value={model} models={models} empty="Same as the lead" onChange={setModel} className={input} />
       )}
       <div className="flex flex-wrap items-center gap-1.5">
         <SaveTemplateButton draft={draft} className={button} />

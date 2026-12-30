@@ -29,6 +29,8 @@ import { agentChannels, isMessageDeliveryRunning } from '../teamwork/messaging';
 import { hubsForSession } from '../teamwork/hubs';
 import { hasRemoteJob, listMachines, MachineError, setSessionMachine } from '../machines/machines';
 import { workerReadiness } from '../nodes/sessions/worker-readiness';
+import { REMOTE_CLI } from '../cli/cli-support';
+import { sessionCli, type SessionCli } from '../cli/session-cli';
 
 export class CognitionError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -133,6 +135,13 @@ function workerBusy(node: SessionWithAgents): boolean {
   `).get(node.id);
   return !!busy || hasManagedTerminalRuntime(node) || node.status !== 'idle' || hasRemoteJob(node.id) ||
     isMessageDeliveryRunning(node.id) || !!(node.copilot_session_id && isSessionLive(node.copilot_session_id));
+}
+
+/** The CLI a new worker runs: its owner's, where that can run. */
+function workerCli(owner: SessionWithAgents, machineId: unknown): SessionCli | undefined {
+  if (typeof machineId === 'string') return REMOTE_CLI;
+  // A scheduled agent's runs use the default CLI, whatever its identity was created with.
+  return owner.scheduled_agent_id ? undefined : sessionCli(owner);
 }
 
 /** Places a node on a remote machine (id) or back on this computer (null). */
@@ -409,6 +418,7 @@ export function applyCognitionAction(ownerId: string, value: unknown) {
         const node = createSession({
           name, tabId: owner.tab_id ?? undefined,
           permissionMode: owner.permission_mode, noAskUser: owner.no_ask_user === 1,
+          cli: workerCli(owner, input.machineId),
           posX: position.position_x ?? beside.posX,
           posY: position.position_y ?? beside.posY,
         });

@@ -48,7 +48,7 @@ const env = {
 Object.assign(process.env, env);
 const { closeDb } = require('../src/db/db');
 const { createSession, getSessionToken } = require('../src/nodes/sessions/sessions');
-const session = createSession('Answer review demo');
+const session = createSession({ name: 'Answer review demo', cli: 'copilot' });
 const sessionToken = getSessionToken(session.id);
 assert.ok(sessionToken);
 closeDb();

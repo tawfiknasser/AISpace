@@ -1,3 +1,4 @@
+import './copilot-installed';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -543,6 +544,87 @@ else {
       process.env.PATH = oldPath;
       delete process.env.REVIEW_TEST_MODE;
       delete process.env.CLI_MANAGER_CAPABILITY_TOKEN;
+    }
+  });
+  await check('a Claude session is reviewed by Claude, without tools or saved history, and its run says so', async () => {
+    const { listReviewRuns, listReviewModels } = require('../src/reviews/session-reviews') as typeof import('../src/reviews/session-reviews');
+    const bin = path.join(root, 'claude-bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'claude'), `#!/usr/bin/env node
+const fs = require('fs');
+const prompt = fs.readFileSync(0, 'utf8');
+fs.writeFileSync(process.env.REVIEW_TEST_CAPTURE, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), prompt, capability: process.env.CLI_MANAGER_CAPABILITY_TOKEN }));
+const mode = process.env.REVIEW_TEST_MODE;
+const line = (event) => process.stdout.write(JSON.stringify(event) + '\\n');
+const delta = (value) => line({ type: 'stream_event', event: { type: 'content_block_delta', delta: value } });
+if (mode === 'hang') setInterval(() => {}, 1000);
+else if (mode === 'invalid') process.stdout.write('Not machine-readable\\n');
+else {
+  line({ type: 'system', subtype: 'init', session_id: 'not-saved', model: 'claude-fixture', tools: [] });
+  delta({ type: 'thinking_delta', thinking: 'Weighing it' });
+  delta({ type: 'text_delta', text: '# Claude ' });
+  delta({ type: 'text_delta', text: 'answer' });
+  line({ type: 'assistant', message: { content: [{ type: 'text', text: '# Claude answer' }] } });
+  if (mode === 'signed-out') { line({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login' }); process.exitCode = 1; }
+  else if (mode !== 'incomplete') line({ type: 'result', subtype: 'success', is_error: false, result: '# Claude answer', duration_ms: 2100 });
+}
+`, { mode: 0o755 });
+    const oldPath = process.env.PATH;
+    process.env.PATH = bin + path.delimiter + oldPath;
+    process.env.REVIEW_TEST_CAPTURE = path.join(root, 'claude-capture.json');
+    process.env.CLI_MANAGER_CAPABILITY_TOKEN = 'do-not-pass-this-control-capability';
+    getDb().prepare("UPDATE sessions SET cli = 'claude' WHERE id = ?").run(session.id);
+    const run = (prompt = 'Review fixture', options = {}, signal = new AbortController().signal) => executeReview(prompt, signal, { cli: 'claude', ...options });
+    try {
+      const progress: unknown[] = [];
+      assert.equal(await run('Long prompt', { model: 'claude-opus-4.5', onProgress: (item: unknown) => progress.push(item) }), '# Claude answer');
+      const captured = JSON.parse(fs.readFileSync(process.env.REVIEW_TEST_CAPTURE, 'utf8'));
+      assert.equal(captured.prompt, 'Long prompt');
+      assert.ok(!captured.args.includes('Long prompt'));
+      assert.equal(captured.args[captured.args.indexOf('--tools') + 1], '', 'no tools at all');
+      for (const flag of ['--safe-mode', '--strict-mcp-config', '--no-session-persistence']) assert.ok(captured.args.includes(flag), flag);
+      assert.ok(!captured.args.includes('--resume'));
+      assert.equal(captured.args[captured.args.indexOf('--model') + 1], 'claude-opus-4-5');
+      assert.equal(captured.capability, undefined);
+      assert.ok(!fs.existsSync(captured.cwd));
+      assert.deepEqual(progress, [
+        { kind: 'session', copilotSessionId: null, model: 'claude-fixture' },
+        { kind: 'reasoning', text: 'Weighing it' },
+        { kind: 'output', text: '# Claude ' }, { kind: 'output', text: 'answer' },
+        { kind: 'status', text: 'Claude finished · 2s' },
+      ]);
+      process.env.REVIEW_TEST_MODE = 'signed-out';
+      await assert.rejects(() => run(), /Not logged in/);
+      process.env.REVIEW_TEST_MODE = 'invalid';
+      await assert.rejects(() => run(), /Claude returned invalid machine-readable/);
+      process.env.REVIEW_TEST_MODE = 'incomplete';
+      await assert.rejects(() => run(), /Claude stopped before finishing/);
+      process.env.REVIEW_TEST_MODE = 'hang';
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 150);
+      await assert.rejects(() => run('Cancel', {}, controller.signal), /cancelled/);
+      await assert.rejects(() => run('Silent', { idleTimeoutMs: 150 }), /Claude sent nothing/);
+      delete process.env.REVIEW_TEST_MODE;
+
+      assert.deepEqual(await listReviewModels('claude'), ['opus', 'sonnet', 'haiku', 'fable']);
+      const discussion = await createReview(session.id);
+      const round = discussion.rounds[0];
+      assert.throws(() => startReviewIteration(session.id, discussion.id, round.id, { ...draft(round), model: 'gpt-5' }), /Claude Code does not offer/);
+      startReviewIteration(session.id, discussion.id, round.id, { ...draft(round), model: 'opus' });
+      const done = await finished(discussion.id);
+      assert.equal(done.rounds[1].content, '# Claude answer');
+      const [recorded] = listReviewRuns(session.id, discussion.id);
+      assert.equal(recorded.cli, 'claude');
+      assert.equal(recorded.copilot_session_id, null);
+      assert.equal(recorded.model, 'claude-fixture');
+      assert.match(recorded.log, /Claude started · model claude-fixture/);
+      assert.doesNotMatch(recorded.log, /Copilot/);
+      assert.equal(listReviewRuns(session.id, review.id)[0].cli, 'copilot', 'runs of Copilot sessions stay Copilot');
+    } finally {
+      process.env.PATH = oldPath;
+      delete process.env.REVIEW_TEST_MODE;
+      delete process.env.CLI_MANAGER_CAPABILITY_TOKEN;
+      getDb().prepare("UPDATE sessions SET cli = 'copilot' WHERE id = ?").run(session.id);
     }
   });
   console.log(`\n${count} review checks passed.`);

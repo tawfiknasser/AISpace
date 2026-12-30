@@ -11,6 +11,7 @@ import { agentSlug } from '../../agents/agents';
 import type { ContainerKind } from '../../relationships/containers';
 import { dataRoot } from '../../db/data-root';
 import { REPO_ROOT } from '../../paths';
+import { SESSION_CLI_NAMES, SKILLS_DIR, sessionCli, type SessionCli } from '../../cli/session-cli';
 
 const WORKSPACES_DIR =
   process.env.CLI_MANAGER_WORKSPACES_DIR ||
@@ -25,12 +26,6 @@ export interface WorkspaceAgent {
   style?: string | null;
 }
 
-/**
- * Creates a workspace directory for an AI Space session.
- * The workspace contains AGENTS.md and .github/copilot-instructions.md
- * so that Copilot CLI automatically picks up the context-sharing skill
- * and agent role instructions.
- */
 export interface WorkspaceSkill {
   name: string;
   description: string | null;
@@ -91,8 +86,8 @@ export interface WorkspaceContext {
   captain?: boolean;
   /** Switched-on injectors: the space's first, then the session's own. */
   injectors?: WorkspaceInjector[];
-  /** The coding CLI this session runs; Claude Code reads CLAUDE.md and .claude/. */
-  cli?: 'copilot' | 'claude';
+  /** The coding CLI this session runs; it decides which files the workspace gets. */
+  cli?: SessionCli;
 }
 
 export interface WorkspaceTeam {
@@ -107,6 +102,11 @@ export interface WorkspaceTeam {
   checkCommand: string | null;
 }
 
+/**
+ * Creates (or refreshes) a session's workspace folder, in the layout its CLI
+ * reads by itself: Copilot gets .github/ and AGENTS.md; Claude Code gets
+ * CLAUDE.md, .claude/ and AGENTS.md.
+ */
 export function prepareSessionWorkspace(
   sessionId: string,
   sessionName: string,
@@ -115,24 +115,15 @@ export function prepareSessionWorkspace(
   context: WorkspaceContext = {}
 ): string {
   const workspaceDir = path.join(WORKSPACES_DIR, sessionId);
-  const githubDir = path.join(workspaceDir, '.github');
-  const agentsDir = path.join(githubDir, 'agents');
+  fs.mkdirSync(workspaceDir, { recursive: true });
 
-  fs.mkdirSync(agentsDir, { recursive: true });
-
-  // Write .github/copilot-instructions.md — context sharing instructions
-  fs.writeFileSync(
-    path.join(githubDir, 'copilot-instructions.md'),
-    generateCopilotInstructions(sessionId, sessionName, agents, token, context)
-  );
-
-  // Write individual .agent.md files for each assigned agent
-  writeAgentFiles(agentsDir, agents);
-
-  // Write the project's skills where Copilot discovers them
-  writeSkillFiles(githubDir, context);
-
-  writeClaudeFiles(workspaceDir, agents, context);
+  if (sessionCli(context) === 'claude') {
+    removeCopilotFiles(workspaceDir, agents, context);
+    writeClaudeFiles(workspaceDir, agents, context);
+  } else {
+    removeClaudeFiles(workspaceDir, agents, context);
+    writeCopilotFiles(workspaceDir, sessionId, sessionName, agents, token, context);
+  }
 
   // Message listener scripts; they hold the token, so only the user can read them
   writeListenerScripts(workspaceDir, token);
@@ -143,7 +134,7 @@ export function prepareSessionWorkspace(
     generateAgentsMd(sessionId, sessionName, agents, token, context)
   );
 
-  // Initialize git so Copilot recognizes it as a project
+  // Initialize git so the CLI recognizes it as a project
   const gitDir = path.join(workspaceDir, '.git');
   if (!fs.existsSync(gitDir)) {
     fs.mkdirSync(gitDir, { recursive: true });
@@ -173,7 +164,7 @@ export function listenerScriptPaths(workspaceDir: string): { sh: string; ps1: st
 
 /**
  * The listener waits on /api/agent/messages/wait until a message arrives,
- * prints what to do and exits. Copilot wakes an idle session when one of its
+ * prints what to do and exits. Both CLIs wake an idle session when one of its
  * background commands finishes, so a session open in a terminal hears new
  * messages right away. Background runs must not start it: Copilot waits for
  * their background commands before it exits.
@@ -330,11 +321,10 @@ export function refreshSessionWorkspace(
   prepareSessionWorkspace(sessionId, sessionName, agents, token, context);
 }
 
-/** Get the primary agent slug for --agent flag */
 /**
- * Slug for Copilot's --agent flag.
+ * Slug for the CLI's --agent flag.
  *
- * Must stay identical to the slug used for the .agent.md filename, or a merged
+ * Must stay identical to the slug used for the agent's filename, or a merged
  * agent like "Coder + Reviewer" launches against a file that does not exist.
  */
 export function getPrimaryAgentSlug(agents: WorkspaceAgent[]): string | null {
@@ -425,69 +415,177 @@ export function renderTeamSkill(teams: WorkspaceTeam[]): string {
   return template.replace('<!-- ai-space-team:you -->', you);
 }
 
+/** Copilot reads .github/copilot-instructions.md, .github/agents/ and .github/skills/. */
+function writeCopilotFiles(
+  workspaceDir: string,
+  sessionId: string,
+  sessionName: string,
+  agents: WorkspaceAgent[],
+  token: string | null,
+  context: WorkspaceContext
+): void {
+  const githubDir = path.join(workspaceDir, '.github');
+  const agentsDir = path.join(githubDir, 'agents');
+  fs.mkdirSync(agentsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(githubDir, 'copilot-instructions.md'),
+    generateCopilotInstructions(sessionId, sessionName, agents, token, context)
+  );
+  writeAgentFiles(agentsDir, agents);
+  // Rebuilt each time, so a skill removed from the tab or switched off for this
+  // session disappears rather than lingering.
+  const skillsDir = path.join(githubDir, 'skills');
+  fs.rmSync(skillsDir, { recursive: true, force: true });
+  writeSkillFiles(skillsDir, context);
+}
+
+/** What AI Space writes at the top of a Claude session's CLAUDE.md. */
+const CLAUDE_MD = '# AI Space session\n\n@AGENTS.md\n';
+
+/** The CLAUDE.md of workspaces made before Claude had its own layout. */
+const OLD_CLAUDE_MD = [
+  '# AI Space session',
+  '',
+  'Your instructions are in these files. Follow them as if they were written here.',
+  '',
+  '@.github/copilot-instructions.md',
+  '@AGENTS.md',
+  '',
+  'Your AI Space skills are in `.claude/skills/` (the same skills as `.github/skills/`).',
+  '',
+].join('\n');
+
+/** CLAUDE.md without the part AI Space wrote, or null when it wrote none of it. */
+function ownClaudeMdText(text: string): string | null {
+  const generated = [CLAUDE_MD, OLD_CLAUDE_MD].find((start) => text.startsWith(start));
+  return generated === undefined ? null : text.slice(generated.length).trimStart();
+}
+
+function readTextIfExists(file: string): string {
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+}
+
+interface ClaudeFileNames {
+  skills: string[];
+  agents: string[];
+}
+
 /**
- * Write the session's skills as `.github/skills/<slug>/SKILL.md`.
- *
- * That layout is what Copilot scans, the same way it picks up the agent files
- * next door. The directory is rebuilt each time so a skill removed from the tab,
- * or switched off for this session, disappears rather than lingering.
+ * The skills and agents in .claude/ that AI Space wrote. Claude users keep their
+ * own there too, so a refresh or a CLI switch may only remove these.
  */
+function claudeManifestPath(workspaceDir: string): string {
+  return path.join(workspaceDir, '.claude', 'ai-space-files.json');
+}
+
+function generatedNames(agents: WorkspaceAgent[], context: WorkspaceContext): ClaudeFileNames {
+  return {
+    skills: [...BUILT_IN_SKILLS.map((skill) => skill.name), ...(context.skills ?? []).map((skill) => agentSlug(skill.name))],
+    agents: agents.map((agent) => agentSlug(agent.name)),
+  };
+}
+
+function readClaudeManifest(workspaceDir: string, agents: WorkspaceAgent[], context: WorkspaceContext): ClaudeFileNames {
+  const file = claudeManifestPath(workspaceDir);
+  if (!fs.existsSync(file)) {
+    // Older workspaces have no list; their CLAUDE.md tells that AI Space wrote them.
+    return readTextIfExists(path.join(workspaceDir, 'CLAUDE.md')).startsWith(OLD_CLAUDE_MD)
+      ? generatedNames(agents, context)
+      : { skills: [], agents: [] };
+  }
+  let saved: Partial<ClaudeFileNames> | null = null;
+  try {
+    saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    // Unreadable: remove nothing.
+  }
+  // The session can edit this file, so a name must not lead out of the folder.
+  const names = (value: unknown) =>
+    (Array.isArray(value) ? value : []).filter((name): name is string => typeof name === 'string' && /^[a-z0-9-]+$/.test(name));
+  return { skills: names(saved?.skills), agents: names(saved?.agents) };
+}
+
+function removeIfEmpty(dir: string): void {
+  if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+}
+
+function removeGenerated(dir: string, names: ClaudeFileNames, agentExtension: string): void {
+  for (const name of names.skills) fs.rmSync(path.join(dir, 'skills', name), { recursive: true, force: true });
+  for (const name of names.agents) fs.rmSync(path.join(dir, 'agents', `${name}${agentExtension}`), { force: true });
+  for (const folder of ['skills', 'agents']) removeIfEmpty(path.join(dir, folder));
+}
+
 /**
- * Claude Code reads CLAUDE.md and .claude/ instead of .github/. CLAUDE.md
- * imports the same instructions Copilot gets. Copilot sessions get none of
- * these, because Copilot also reads CLAUDE.md and would see everything twice.
+ * Claude Code reads CLAUDE.md, .claude/agents/ and .claude/skills/. CLAUDE.md
+ * imports AGENTS.md, which holds all of the session's instructions. Text the
+ * user or the session added to CLAUDE.md stays.
  */
 function writeClaudeFiles(workspaceDir: string, agents: WorkspaceAgent[], context: WorkspaceContext): void {
   const claudeDir = path.join(workspaceDir, '.claude');
+  removeGenerated(claudeDir, readClaudeManifest(workspaceDir, agents, context), '.md');
+
   const claudeMd = path.join(workspaceDir, 'CLAUDE.md');
-  if (context.cli !== 'claude') {
-    fs.rmSync(claudeMd, { force: true });
-    for (const dir of ['agents', 'skills']) fs.rmSync(path.join(claudeDir, dir), { recursive: true, force: true });
-    return;
-  }
-  fs.writeFileSync(claudeMd, [
-    '# AI Space session',
-    '',
-    'Your instructions are in these files. Follow them as if they were written here.',
-    '',
-    '@.github/copilot-instructions.md',
-    '@AGENTS.md',
-    '',
-    'Your AI Space skills are in `.claude/skills/` (the same skills as `.github/skills/`).',
-    '',
-  ].join('\n'));
+  const current = readTextIfExists(claudeMd);
+  const own = ownClaudeMdText(current) ?? current;
+  if (!own.includes('@AGENTS.md')) fs.writeFileSync(claudeMd, own ? `${CLAUDE_MD}\n${own}` : CLAUDE_MD);
+
   const agentsDir = path.join(claudeDir, 'agents');
-  fs.rmSync(agentsDir, { recursive: true, force: true });
   fs.mkdirSync(agentsDir, { recursive: true });
+  const written: ClaudeFileNames = { skills: writeSkillFiles(path.join(claudeDir, 'skills'), context), agents: [] };
   for (const agent of agents) {
     const slug = agentSlug(agent.name);
+    const file = path.join(agentsDir, `${slug}.md`);
+    if (!written.agents.includes(slug) && fs.existsSync(file)) continue; // The user's own agent.
     const summary = (agent.persona || agent.description || `${agent.name} agent`).replace(/\s+/g, ' ').trim();
     let content = `---\nname: ${slug}\ndescription: "${summary.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"\n---\n\n`;
     content += `${agent.persona || `You are a ${agent.name} agent.`}\n\n`;
     if (agent.focus) content += `## Focus\n${agent.focus}\n\n`;
     if (agent.style) content += `## Working Style\n${agent.style}\n\n`;
     content += `## Role\n${agent.role === 'primary' ? 'Primary agent for this session.' : 'Sub-agent providing secondary support.'}\n`;
-    fs.writeFileSync(path.join(agentsDir, `${slug}.md`), content);
+    fs.writeFileSync(file, content);
+    written.agents.push(slug);
   }
-  writeSkillFiles(claudeDir, context);
+  fs.writeFileSync(claudeManifestPath(workspaceDir), `${JSON.stringify(written, null, 2)}\n`);
 }
 
-function writeSkillFiles(githubDir: string, context: WorkspaceContext): void {
-  const skillsDir = path.join(githubDir, 'skills');
+/** After a switch to Copilot, which also reads CLAUDE.md and would see everything twice. */
+function removeClaudeFiles(workspaceDir: string, agents: WorkspaceAgent[], context: WorkspaceContext): void {
+  const claudeDir = path.join(workspaceDir, '.claude');
+  removeGenerated(claudeDir, readClaudeManifest(workspaceDir, agents, context), '.md');
+  fs.rmSync(claudeManifestPath(workspaceDir), { force: true });
+  removeIfEmpty(claudeDir);
+
+  const claudeMd = path.join(workspaceDir, 'CLAUDE.md');
+  const own = ownClaudeMdText(readTextIfExists(claudeMd));
+  if (own === '') fs.rmSync(claudeMd, { force: true });
+  else if (own !== null) fs.writeFileSync(claudeMd, own);
+}
+
+/** After a switch to Claude. The instructions file shows that Copilot's files are still here. */
+function removeCopilotFiles(workspaceDir: string, agents: WorkspaceAgent[], context: WorkspaceContext): void {
+  const githubDir = path.join(workspaceDir, '.github');
+  const instructions = path.join(githubDir, 'copilot-instructions.md');
+  if (!fs.existsSync(instructions)) return;
+  removeGenerated(githubDir, generatedNames(agents, context), '.agent.md');
+  fs.rmSync(instructions, { force: true });
+}
+
+/** Write the session's skills as `<slug>/SKILL.md`; returns the names it wrote. */
+function writeSkillFiles(skillsDir: string, context: WorkspaceContext): string[] {
   const skills = context.skills ?? [];
   const disabled = new Set(context.disabledSkills ?? []);
+  const written: string[] = [];
 
-  if (fs.existsSync(skillsDir)) {
-    fs.rmSync(skillsDir, { recursive: true, force: true });
-  }
   for (const name of enabledBuiltInSkills(context)) {
     const dir = path.join(skillsDir, name);
+    if (fs.existsSync(dir)) continue; // The user's own skill.
     fs.mkdirSync(dir, { recursive: true });
     if (name === 'ai-space-team') {
       fs.writeFileSync(path.join(dir, 'SKILL.md'), renderTeamSkill(context.teams ?? []));
     } else {
       fs.copyFileSync(builtInSkillPath(name), path.join(dir, 'SKILL.md'));
     }
+    written.push(name);
   }
 
   for (const skill of skills) {
@@ -498,6 +596,7 @@ function writeSkillFiles(githubDir: string, context: WorkspaceContext): void {
     }
     if (disabled.has(slug)) continue;
     const dir = path.join(skillsDir, slug);
+    if (!written.includes(slug) && fs.existsSync(dir)) continue; // The user's own skill.
     fs.mkdirSync(dir, { recursive: true });
 
     const description = (skill.description || `${skill.name} skill`).replace(/"/g, '\\"');
@@ -509,7 +608,9 @@ function writeSkillFiles(githubDir: string, context: WorkspaceContext): void {
     content += `${skill.content?.trim() || 'No instructions provided yet.'}\n`;
 
     fs.writeFileSync(path.join(dir, 'SKILL.md'), content);
+    written.push(slug);
   }
+  return written;
 }
 
 function generateAgentsMd(
@@ -521,6 +622,7 @@ function generateAgentsMd(
 ): string {
   const primaryAgent = agents.find(a => a.role === 'primary');
   const subAgents = agents.filter(a => a.role === 'sub');
+  const cli = sessionCli(context);
 
   let md = `# AI Space Session: ${sessionName}\n\n`;
   md += renderCognitionSection(context);
@@ -567,6 +669,14 @@ function generateAgentsMd(
 - API base: \`${apiBase()}\`
 `;
 
+  // Copilot has the rest in copilot-instructions.md; for Claude this is the only file.
+  if (cli === 'claude') {
+    md += renderListenerSection(sessionId, cli);
+    md += `\n${renderApiGuide(token)}`;
+    md += `${renderContainerSection(token, context)}${renderAllowlistSection(context)}`;
+    return md;
+  }
+
   md += `
 ### Context sharing
 
@@ -594,13 +704,22 @@ curl -s -H "X-CLI-Manager-Token: ${token ?? ''}" \\
 - Do not attempt to read another session's transcript by any other route.
 `;
 
-  md += renderListenerSection(sessionId);
+  md += renderListenerSection(sessionId, cli);
   md += `${renderContainerSection(token, context)}${renderAllowlistSection(context)}`;
 
   return md;
 }
 
-function renderListenerSection(sessionId: string): string {
+/** How each CLI's shell tool keeps the listener running without waiting for it. */
+const LISTENER_START: Record<SessionCli, string> = {
+  copilot: `- Start it with your shell tool in **async mode, attached (not detached)**, and
+  don't wait for it. It costs nothing while it waits.`,
+  claude: `- Start it with your Bash tool as a **background command** (\`run_in_background\`,
+  with the longest \`timeout\` it allows), and don't wait for it. It costs nothing
+  while it waits. If it was stopped at that time limit, start it again.`,
+};
+
+function renderListenerSection(sessionId: string, cli: SessionCli): string {
   const paths = listenerScriptPaths(getWorkspaceDir(sessionId));
   return `
 ### Hearing messages right away (listener)
@@ -612,14 +731,13 @@ keep the message listener running so you hear them right away:
 - macOS / Linux: \`sh ${paths.sh}\`
 - Windows: \`powershell -NoProfile -ExecutionPolicy Bypass -File "${paths.ps1}"\`
 
-- Start it with your shell tool in **async mode, attached (not detached)**, and
-  don't wait for it. It costs nothing while it waits.
+${LISTENER_START[cli]}
 - When a message arrives it prints what to do and exits, and you get a
   notice that it finished. Read your inbox, handle the messages, then start the
   listener again.
 - Start it when AI Space asks you to (when it opens your terminal) or when you
   are given a message channel. Run only one.
-- **Never** start it in a non-interactive run (\`copilot -p\`, a prompt that
+- **Never** start it in a non-interactive run (\`${SESSION_CLI_NAMES[cli].command} -p\`, a prompt that
   starts with \`[AI Space messages]\`, a scheduled agent or a flow step): the run
   would never end. The script refuses there anyway.
 - If it prints "Not listening" or "already running", do not start it again.
@@ -729,7 +847,7 @@ yourself and what you created, and access boundaries always apply.
 
 `;
   if (enabled.length > 0) {
-    md += `### Your AI Space skills\n\nThey are in \`.github/skills/<name>/SKILL.md\`. Read one when it fits:\n\n`;
+    md += `### Your AI Space skills\n\nThey are in \`${SKILLS_DIR[sessionCli(context)]}/<name>/SKILL.md\`. Read one when it fits:\n\n`;
     for (const name of enabled) md += `- \`${name}\`: ${SKILL_USE[name]}.\n`;
     md += '\n';
   }
@@ -927,8 +1045,14 @@ function generateCopilotInstructions(
   }
 
   md += renderInjectorSection(context.injectors);
+  md += renderApiGuide(token);
 
-  md += `## IMPORTANT: Check linked context before starting work
+  return md;
+}
+
+/** The agent API, document nodes and how sharing works. */
+function renderApiGuide(token: string | null): string {
+  return `## IMPORTANT: Check linked context before starting work
 
 Before beginning any task, fetch the context other sessions have shared with you:
 
@@ -1012,6 +1136,4 @@ to the same data.
 
 Always incorporate linked context into your understanding of the task at hand.
 `;
-
-  return md;
 }

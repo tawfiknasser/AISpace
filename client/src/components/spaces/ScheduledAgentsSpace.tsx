@@ -10,10 +10,11 @@ import {
 } from '../../lib/api/api';
 import { useStore } from '../../lib/state/store';
 import {
-  NO_TAG, dateTimeLabel, draftFromAgent, durationLabel, emptyDraft, filterByTags, groupByTag, relativeTime, scheduleLabel, tagCounts,
+  NO_TAG, dateTimeLabel, draftFromAgent, durationLabel, emptyDraft, filterByTags, groupByTag, relativeTime, resumeCommand, scheduleLabel, tagCounts,
   type DeliveryChannel, type DeliverySettingsView, type ScheduledAgent, type ScheduledAgentDetail,
   type ScheduledAgentDraft, type ScheduledRunDetail, type ScheduledRunStatus, type ScheduledRunSummary,
 } from '../../lib/projects/scheduledAgents';
+import { sessionCliName } from '../../lib/sessions/sessionCli';
 import { MarkdownContent } from '../documents/MarkdownView';
 import ScheduledAgentEditor from '../dialogs/ScheduledAgentEditor';
 import AgentAvatar, { AVATAR_COLORS, AVATAR_ICONS, iconAvatar } from '../common/AgentAvatar';
@@ -646,10 +647,8 @@ function RunView({ runId, version, onDeleted, onContinued }: {
     return () => { controller.abort(); clearInterval(timer); };
   }, [runId, version, run?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const resumeCommand = useMemo(() => run?.copilotSessionId
-    ? `cd ${JSON.stringify(run.cwd ?? '.')} && copilot --resume ${run.copilotSessionId}` : null, [run]);
-
   if (!run || run.id !== runId) return <div className="p-6"><Loader2 className="animate-spin text-canvas-muted" size={16} /></div>;
+  const resume = resumeCommand(run);
   const deliveries = Object.entries(run.delivery ?? {});
 
   return (
@@ -728,7 +727,7 @@ function RunView({ runId, version, onDeleted, onContinued }: {
           <div className="flex items-center gap-2">
             <h3 className="text-[11px] font-semibold uppercase tracking-wide text-canvas-muted">Keep going</h3>
             <button className={`${buttonClass} ml-auto`} disabled={!!pending} onClick={() => void openAsSession()}
-              title="Add this run to the canvas as a session and open its Copilot chat in a terminal">
+              title={`Add this run to the canvas as a session and open its ${sessionCliName(run.cli)} chat in a terminal`}>
               {pending === 'open' ? <Loader2 size={13} className="animate-spin" /> : <SquareTerminal size={13} />} Open as session
             </button>
           </div>
@@ -757,12 +756,12 @@ function RunView({ runId, version, onDeleted, onContinued }: {
         </section>
       )}
 
-      {resumeCommand && (
+      {resume && (
         <div className="flex items-center gap-2 rounded-md border border-canvas-border bg-canvas-bg px-2 py-1.5 text-[11px] text-canvas-muted">
           <span className="shrink-0">Continue this run in a terminal:</span>
-          <code className="min-w-0 flex-1 truncate text-canvas-text" title={resumeCommand}>{resumeCommand}</code>
+          <code className="min-w-0 flex-1 truncate text-canvas-text" title={resume}>{resume}</code>
           <button className="rounded p-1 hover:text-canvas-text" aria-label="Copy resume command"
-            onClick={() => { void navigator.clipboard?.writeText(resumeCommand); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
+            onClick={() => { void navigator.clipboard?.writeText(resume); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
             {copied ? <CheckCheck size={12} /> : <Copy size={12} />}
           </button>
         </div>

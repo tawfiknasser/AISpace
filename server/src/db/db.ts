@@ -4,6 +4,7 @@ import { randomUUID } from 'crypto';
 import { BUILTIN_AGENTS, DEFAULT_AGENT_POOL_IDS } from '../agents/agent-presets';
 import { pickTeamColor } from '../teamwork/teamColors';
 import { SERVER_DIR } from '../paths';
+import { claudeConversationExists } from '../cli/claude-history';
 
 const DB_PATH =
   process.env.CLI_MANAGER_DB_PATH || path.join(SERVER_DIR, 'cli-manager.db');
@@ -133,6 +134,7 @@ function initSchema() {
       round_id TEXT NOT NULL REFERENCES session_review_rounds(id) ON DELETE CASCADE,
       action TEXT NOT NULL CHECK(action IN ('revision', 'comments')),
       model TEXT,
+      cli TEXT NOT NULL DEFAULT 'copilot',
       copilot_session_id TEXT,
       state TEXT NOT NULL DEFAULT 'running' CHECK(state IN ('running', 'succeeded', 'failed')),
       log TEXT NOT NULL DEFAULT '',
@@ -380,7 +382,8 @@ function initSchema() {
       copilot_session_id TEXT,
       cwd TEXT,
       prompt TEXT,
-      parent_run_id TEXT
+      parent_run_id TEXT,
+      cli TEXT NOT NULL DEFAULT 'copilot'
     );
 
     CREATE INDEX IF NOT EXISTS idx_scheduled_agent_runs_agent
@@ -1216,6 +1219,14 @@ function migrate() {
   if (!runColumns.has('next_run_pick')) db.exec('ALTER TABLE scheduled_agent_runs ADD COLUMN next_run_pick TEXT');
   if (!runColumns.has('next_run_note')) db.exec('ALTER TABLE scheduled_agent_runs ADD COLUMN next_run_note TEXT');
   if (!runColumns.has('woken_by')) db.exec('ALTER TABLE scheduled_agent_runs ADD COLUMN woken_by TEXT');
+  if (!runColumns.has('cli')) {
+    db.exec("ALTER TABLE scheduled_agent_runs ADD COLUMN cli TEXT NOT NULL DEFAULT 'copilot'");
+    // Claude could already run scheduled agents before its runs said so.
+    const setCli = db.prepare("UPDATE scheduled_agent_runs SET cli = 'claude' WHERE id = ?");
+    for (const run of db.prepare('SELECT id, copilot_session_id FROM scheduled_agent_runs').all() as { id: string; copilot_session_id: string | null }[]) {
+      if (claudeConversationExists(run.copilot_session_id)) setCli.run(run.id);
+    }
+  }
   // Group-chat (message hub) copies of a post, one per recipient.
   const messageColumns = new Set((db.prepare('PRAGMA table_info(session_messages)').all() as { name: string }[]).map((c) => c.name));
   if (!messageColumns.has('hub_id')) db.exec('ALTER TABLE session_messages ADD COLUMN hub_id TEXT');
@@ -1442,6 +1453,12 @@ function migrate() {
   if (databaseNodeCols.length > 0 && !databaseNodeCols.some((c) => c.name === 'remote_id')) {
     db.exec('ALTER TABLE database_nodes ADD COLUMN remote_id TEXT');
     console.log('[db] Added missing column database_nodes.remote_id');
+  }
+
+  const reviewRunCols = db.prepare('PRAGMA table_info(session_review_runs)').all() as { name: string }[];
+  if (reviewRunCols.length > 0 && !reviewRunCols.some((c) => c.name === 'cli')) {
+    db.exec("ALTER TABLE session_review_runs ADD COLUMN cli TEXT NOT NULL DEFAULT 'copilot'");
+    console.log('[db] Added missing column session_review_runs.cli');
   }
 
   const flowRunCols = db.prepare('PRAGMA table_info(agent_flow_runs)').all() as { name: string }[];

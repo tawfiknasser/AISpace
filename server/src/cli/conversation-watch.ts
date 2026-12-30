@@ -1,8 +1,37 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { findClaudeTranscript } from './claude-history';
+import type { SessionCli } from './session-cli';
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface LogLocation {
+  root: string;
+  directory: string;
+  file: string;
+}
+
+const LOCATORS: Record<SessionCli, (sessionId: string, stateDir?: string) => LogLocation | null> = {
+  copilot: (sessionId, stateDir) => {
+    const root = path.resolve(stateDir
+      || process.env.CLI_MANAGER_SESSION_STATE_DIR
+      || path.join(os.homedir(), '.copilot', 'session-state'));
+    const directory = path.join(root, sessionId);
+    return { root, directory, file: path.join(directory, 'events.jsonl') };
+  },
+  // Until Claude saves the conversation there is nothing to watch; the server's 3-second check reports its first turn.
+  claude: (sessionId) => {
+    const transcript = findClaudeTranscript(sessionId);
+    if (!transcript) return null;
+    try {
+      const directory = fs.realpathSync(path.dirname(transcript));
+      return { root: path.dirname(directory), directory, file: path.join(directory, path.basename(transcript)) };
+    } catch {
+      return null;
+    }
+  },
+};
 
 /**
  * Directory watches miss writes to already-open logs on macOS. Keep at most
@@ -11,13 +40,11 @@ const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 export function watchConversationSession(
   sessionId: string,
   onChange: () => void,
-  options: { stateDir?: string; debounceMs?: number; onError?: (error: Error) => void } = {}
+  options: { cli?: SessionCli; stateDir?: string; debounceMs?: number; onError?: (error: Error) => void } = {}
 ): { close(): void } {
-  const root = path.resolve(options.stateDir
-    || process.env.CLI_MANAGER_SESSION_STATE_DIR
-    || path.join(os.homedir(), '.copilot', 'session-state'));
-  const directory = path.join(root, sessionId);
-  const file = path.join(directory, 'events.jsonl');
+  const location = SESSION_ID.test(sessionId) ? LOCATORS[options.cli ?? 'copilot'](sessionId, options.stateDir) : null;
+  if (!location) return { close() {} };
+  const { root, directory, file } = location;
   const watches = new Map<string, { identity: string; watcher: fs.FSWatcher }>();
   let timer: NodeJS.Timeout | null = null;
   let closed = false;
@@ -41,7 +68,7 @@ export function watchConversationSession(
   const synchronize = () => {
     if (closed) return;
     const desired = new Map<string, string>();
-    const rootIdentity = SESSION_ID.test(sessionId) ? identity(root, true) : null;
+    const rootIdentity = identity(root, true);
     if (rootIdentity) {
       desired.set(root, rootIdentity);
       const directoryIdentity = identity(directory, true);
@@ -61,8 +88,8 @@ export function watchConversationSession(
       try {
         const watcher = fs.watch(target, (_event, filename) => {
           const name = filename?.toString();
-          if (target === root && name && name !== sessionId) return;
-          if (target === directory && name && name !== 'events.jsonl') return;
+          if (target === root && name && name !== path.basename(directory)) return;
+          if (target === directory && name && name !== path.basename(file)) return;
           synchronize();
           signal();
         });

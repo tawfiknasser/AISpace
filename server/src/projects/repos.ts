@@ -5,6 +5,7 @@ import { execFile, execFileSync } from 'child_process';
 import { promisify } from 'util';
 import { getDb } from '../db/db';
 import { v4 as uuid } from 'uuid';
+import { SKILLS_DIR } from '../cli/session-cli';
 
 const run = promisify(execFile);
 
@@ -13,9 +14,19 @@ const run = promisify(execFile);
  *
  * Adding one gives a tab its first base context without the user typing it out:
  * AI Space reads the repo's instruction files and README, and imports the
- * agents and skills the repo already ships under `.github/`. Those become part
- * of the shared library, so a repo added once can be attached to any later tab.
+ * agents and skills the repo already ships under `.github/` or `.claude/`. Those
+ * become part of the shared library, so a repo added once can be attached to any
+ * later tab.
  */
+
+/** Where a repo keeps its instructions for AI CLIs; the first one found is used. */
+export const REPO_INSTRUCTION_FILES = ['.github/copilot-instructions.md', 'AGENTS.md', 'CLAUDE.md'];
+
+/** Copilot's folder first: when both have an agent or skill of one name, it wins. */
+const REPO_AGENT_FOLDERS = [
+  { dir: '.github/agents', extension: '.agent.md' },
+  { dir: '.claude/agents', extension: '.md' },
+];
 
 export interface Repo {
   id: string;
@@ -285,7 +296,7 @@ function githubReader(ref: Extract<RepoRef, { kind: 'github' }>): RepoReader {
  * Read what a repository already documents about itself.
  *
  * Only the conventional locations are consulted — the instruction files Copilot
- * itself reads, plus the README — so the base context is what the repo already
+ * and Claude Code themselves read, plus the README — so the base context is what the repo already
  * tells contributors rather than a guess.
  */
 async function scanWith(
@@ -297,46 +308,42 @@ async function scanWith(
 ): Promise<RepoScan> {
   const parts: string[] = [];
 
-  const instructions =
-    (await reader.read('.github/copilot-instructions.md')) ?? (await reader.read('AGENTS.md'));
+  let instructions: string | null = null;
+  for (const file of REPO_INSTRUCTION_FILES) instructions ??= await reader.read(file);
   if (instructions) parts.push(`### Repository instructions\n\n${trimTo(instructions, 4000)}`);
 
   const readme = await reader.read('README.md');
   if (readme) parts.push(`### README\n\n${trimTo(readme, 2000)}`);
 
   const agents: DiscoveredAgent[] = [];
-  for (const entry of await reader.list('.github/agents')) {
-    if (!entry.endsWith('.agent.md')) continue;
-    const raw = await reader.read(entry);
-    if (!raw) continue;
-    const { fields, body } = parseFrontmatter(raw);
-    agents.push({
-      name: fields.name || path.basename(entry).replace(/\.agent\.md$/, ''),
-      description: fields.description || null,
-      body,
-    });
+  for (const { dir, extension } of REPO_AGENT_FOLDERS) {
+    for (const entry of await reader.list(dir)) {
+      if (!entry.endsWith(extension)) continue;
+      const raw = await reader.read(entry);
+      if (!raw) continue;
+      const { fields, body } = parseFrontmatter(raw);
+      const name = fields.name || path.basename(entry, extension);
+      if (!agents.some((agent) => agent.name === name)) agents.push({ name, description: fields.description || null, body });
+    }
   }
 
   // Providers list differently: a recursive listing already contains the
   // SKILL.md paths, a shallow one only the slug directories. Prefer the files
   // when present, so a deep tree does not turn into a request per entry.
-  const skillEntries = await reader.list('.github/skills');
-  const skillFiles = skillEntries.filter((e) => e.endsWith('SKILL.md'));
-  const candidates =
-    skillFiles.length > 0
-      ? skillFiles
-      : skillEntries.map((e) => `${e}/SKILL.md`);
+  const candidates: string[] = [];
+  for (const dir of [SKILLS_DIR.copilot, SKILLS_DIR.claude]) {
+    const entries = await reader.list(dir);
+    const files = entries.filter((e) => e.endsWith('SKILL.md'));
+    candidates.push(...(files.length > 0 ? files : entries.map((e) => `${e}/SKILL.md`)));
+  }
 
   const skills: DiscoveredSkill[] = [];
   for (const file of [...new Set(candidates)]) {
     const raw = await reader.read(file);
     if (!raw) continue;
     const { fields, body } = parseFrontmatter(raw);
-    skills.push({
-      name: fields.name || path.basename(path.dirname(file)),
-      description: fields.description || null,
-      body,
-    });
+    const name = fields.name || path.basename(path.dirname(file));
+    if (!skills.some((skill) => skill.name === name)) skills.push({ name, description: fields.description || null, body });
   }
 
   return { name, source, canonical, remoteUrl, baseContext: parts.join('\n\n'), agents, skills };

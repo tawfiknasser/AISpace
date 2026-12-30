@@ -15,10 +15,13 @@ import {
   recordSessionTerminalProcess, recordSessionTerminalWindow,
   detachDuplicateTerminalWindowBindings, detachIncompleteMacTerminalLaunches,
   terminateSessionRuntime, sessionAllowedDirs, setSessionAllowedDirs, copilotModelArgs, modelSettingsError,
-  sessionCli, isSessionCli, isCliLocked,
+  isCliLocked,
 } from './nodes/sessions/sessions';
-import { claudeConversationExists, claudeHistorySignature, isClaudeTurnRunning } from './cli/claude-history';
-import { CLAUDE_REMOTE_UNSUPPORTED, CLI_LOCKED } from './cli/cli-support';
+import { claudeConversationExists, claudeHistorySignature, isClaudeTurnRunning, readClaudeChatMessages } from './cli/claude-history';
+import { cliDefaults } from './cli/cli-defaults';
+import { projectFolderNote } from './cli/claude-run';
+import { CLAUDE_REMOTE_UNSUPPORTED, CLI_LOCKED, REMOTE_CLI } from './cli/cli-support';
+import { cliName, isSessionCli, sessionCli, type SessionCli } from './cli/session-cli';
 import { getAllAgents, createAgent, updateAgent, mergeAgents, deleteAgent, isMergeError, getSessionIdsUsingAgent } from './agents/agents';
 import {
   getAllContextLinks, createContextLink, deleteContextLink,
@@ -79,7 +82,6 @@ import { createSystemRouter } from './system/system-admin';
 import {
   getCopilotEventLogSignature,
   getLiveSessionProcessId,
-  getSubagentSummary,
   isSessionTurnRunning,
   isSessionLive,
   type SubagentSummary,
@@ -126,6 +128,7 @@ import { documentsRouter, getDocument, createDocument, saveDocument } from './no
 import { startDocumentSources, stopDocumentSource } from './nodes/documents/document-sources';
 import { MarkdownFileError } from './nodes/documents/markdown-files';
 import { watchConversationSession } from './cli/conversation-watch';
+import { readSubagentSummary } from './cli/subagent-summary';
 import { createSessionActivityHandler, recordSessionActivity } from './nodes/sessions/session-activity';
 import { createSessionUsageHandler } from './nodes/sessions/session-usage';
 import { createPatrolHandler, createPatrolSettingsHandlers } from './agents/patrol';
@@ -379,7 +382,7 @@ function resolveLinkedContext(sessionId: string) {
       };
     }
     if (!link.copilot_session_id) {
-      return { ...base, data: null, error: 'not_linked', note: 'Source session has no Copilot session linked' };
+      return { ...base, data: null, error: 'not_linked', note: 'Source session has no conversation yet' };
     }
     if (!copilotSessionExists(link.copilot_session_id)) {
       const machineId = sessionMachineId(link.source_session_id);
@@ -392,9 +395,9 @@ function resolveLinkedContext(sessionId: string) {
         };
       }
       if (!storeAvailable) {
-        return { ...base, copilot_session_id: link.copilot_session_id, data: null, error: 'store_unavailable', note: 'Copilot session store is not readable' };
+        return { ...base, copilot_session_id: link.copilot_session_id, data: null, error: 'store_unavailable', note: 'The conversation history is not readable' };
       }
-      return { ...base, copilot_session_id: link.copilot_session_id, data: null, error: 'unknown_copilot_session', note: `Copilot session ${link.copilot_session_id} no longer exists in the store` };
+      return { ...base, copilot_session_id: link.copilot_session_id, data: null, error: 'unknown_copilot_session', note: `Conversation ${link.copilot_session_id} no longer exists` };
     }
 
     if (link.link_type === 'full_history') {
@@ -469,18 +472,12 @@ const subagentSignatures = new Map<string, string>();
 const subagentSnapshots = new Map<string, ReturnType<typeof withSubagentPolicy>>();
 const copilotActivitySignatures = new Map<string, string>();
 
-function emptySubagentSummary(): SubagentSummary {
-  return { live: false, running: 0, completed: 0, failed: 0, subagents: [] };
-}
-
 function readSessionSubagents(session: SessionWithAgents) {
-  let summary: SubagentSummary = emptySubagentSummary();
-  if (session.copilot_session_id) {
-    try {
-      summary = getSubagentSummary(session.copilot_session_id);
-    } catch {
-      // A partially written external event log must not break state hydration.
-    }
+  let summary: SubagentSummary = { live: false, running: 0, completed: 0, failed: 0, subagents: [] };
+  try {
+    summary = readSubagentSummary(session);
+  } catch {
+    // A partially written external event log must not break state hydration.
   }
   return withSubagentPolicy(session.id, summary);
 }
@@ -800,6 +797,11 @@ app.get('/api/events', (req, res) => {
   req.on('close', () => eventClients.delete(res));
 });
 
+app.get('/api/cli-defaults', (_req, res) => {
+  const { cli, claudeModel } = cliDefaults();
+  res.json({ cli, claudeModel });
+});
+
 // Sessions
 app.get('/api/sessions', (_req, res) => {
   // Scheduled agents' identities are shown as the agents' cards.
@@ -836,7 +838,8 @@ app.post('/api/sessions', (req, res) => {
     tabId,
     permissionMode: permission_mode,
     noAskUser: no_ask_user === 1,
-    cli,
+    // Claude Code runs on this computer only, so a remote session never gets it by default.
+    cli: cli ?? (typeof machine_id === 'string' ? REMOTE_CLI : undefined),
   });
   if (typeof machine_id === 'string') {
     setSessionMachine(session.id, machine_id);
@@ -869,10 +872,12 @@ app.use('/api/sessions/:id', (req, res, next) => {
 });
 
 app.get('/api/sessions/:id/context-blocks', createConversationTimelineHandler(getSession));
-app.get('/api/review-models', async (_req, res, next) => {
+app.get('/api/review-models', async (req, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ models: await listReviewModels() });
+    const cli = req.query.cli === undefined ? cliDefaults().cli : req.query.cli;
+    if (!isSessionCli(cli)) return res.status(400).json({ error: 'cli must be "copilot" or "claude"' });
+    res.json({ cli, models: await listReviewModels(cli) });
   } catch (error) { next(error); }
 });
 
@@ -1007,7 +1012,7 @@ app.post('/api/sessions/:id/fork', (req, res) => {
     return res.status(400).json({ error: 'maxTurnIndex must be an integer of -1 or greater' });
   }
   if (requestedCutoff !== undefined && !source.copilot_session_id) {
-    return res.status(409).json({ error: 'Session has no Copilot history to fork from' });
+    return res.status(409).json({ error: 'Session has no conversation history to fork from' });
   }
   if (requestedCutoff !== undefined && isSessionIsolated(source.id)) {
     return res.status(409).json({
@@ -1123,15 +1128,21 @@ app.patch('/api/sessions/:id', (req, res) => {
       if (previous.kind === 'document' || previous.copilot_app_managed === 1) {
         return res.status(409).json({ error: 'This node does not run a CLI you can change.' });
       }
-      if (previous.captain === true) return res.status(409).json({ error: 'The Captain always runs on GitHub Copilot CLI.' });
       if (isCliLocked(previous)) return res.status(409).json({ error: CLI_LOCKED });
       if (hasManagedTerminalRuntime(previous)) {
         return res.status(409).json({ error: 'Close this session\'s terminal before changing its CLI.' });
+      }
+      // Its first background turn saves the conversation id when it ends, and that id belongs to the old CLI.
+      if (isMessageDeliveryRunning(previous.id) || isCaptainAnswering(previous.id)) {
+        return res.status(409).json({ error: 'Wait for this session to finish its background turn before changing its CLI.' });
       }
       const machine = req.body.machine_id === undefined ? previous.machine_id : req.body.machine_id;
       if (req.body.cli === 'claude' && machine) return res.status(400).json({ error: CLAUDE_REMOTE_UNSUPPORTED });
       // An id Claude never used must not carry over to the other CLI.
       if (previous.copilot_session_id) req.body.copilot_session_id = null;
+      // Each CLI has its own models and efforts, so a choice made for the other one is dropped.
+      req.body.model ??= null;
+      req.body.reasoning_effort ??= null;
     }
   }
 
@@ -1310,15 +1321,12 @@ app.get('/api/sessions/:id/worktree', (req, res) => {
   res.json(getWorktreeForSession(req.params.id));
 });
 
-// Sub-agents this session's Copilot process has spawned
+// Sub-agents this session's CLI has spawned
 app.get('/api/sessions/:id/subagents', (req, res) => {
   const session = getSession(req.params.id);
   if (!session) return res.status(404).json({ error: 'Not found' });
 
-  const summary = session.copilot_session_id
-    ? getSubagentSummary(session.copilot_session_id)
-    : { live: false, running: 0, completed: 0, failed: 0, subagents: [] };
-  res.json(withSubagentPolicy(session.id, summary));
+  res.json(withSubagentPolicy(session.id, readSubagentSummary(session)));
 });
 
 // Allowlist of sub-agent types a session may spawn (empty = unrestricted)
@@ -2411,13 +2419,13 @@ function scheduledRunSessionName(agentName: string, startedAt: string): string {
   return `${agentName} · ${label}`.slice(0, 200);
 }
 
-// Turn a scheduled run into a canvas session that continues the run's Copilot conversation.
+// Turn a scheduled run into a canvas session that continues the run's conversation.
 app.post('/api/scheduled-agents/runs/:runId/open-session', (req, res) => {
   const found = getRunWithAgent(String(req.params.runId));
   if (!found) return res.status(404).json({ error: 'Run not found.' });
   const { run, agent } = found;
   if (!run.copilot_session_id || !/^[0-9a-f-]{36}$/i.test(run.copilot_session_id)) {
-    return res.status(409).json({ error: 'This run stopped before Copilot started, so there is no conversation to open.' });
+    return res.status(409).json({ error: `This run stopped before ${cliName(run.cli)} started, so there is no conversation to open.` });
   }
   if (isConversationRunning(run.copilot_session_id)) {
     return res.status(409).json({ error: 'The agent is still working in this conversation. Open it when it finishes.' });
@@ -2436,6 +2444,8 @@ app.post('/api/scheduled-agents/runs/:runId/open-session', (req, res) => {
     tabId: typeof tabId === 'string' ? tabId : undefined,
     permissionMode: agent.permission_mode,
     noAskUser: false,
+    // Only the CLI that ran it can continue its conversation.
+    cli: run.cli,
   });
   updateSession(session.id, { copilot_session_id: run.copilot_session_id });
   // The session works in its own AI Space folder; let it keep using the agent's folder too.
@@ -2471,7 +2481,7 @@ function terminalBusyReason(session: SessionWithAgents): string | null {
   if (isMessageDeliveryRunning(session.id)) return 'It is reading its messages.';
   if (isCaptainAnswering(session.id)) return 'The captain is answering a question in its panel.';
   if (session.copilot_session_id && isConversationRunning(session.copilot_session_id)) return 'A scheduled agent is working in it.';
-  if (session.copilot_session_id && isSessionLive(session.copilot_session_id)) return 'It is open in another Copilot window.';
+  if (session.copilot_session_id && isSessionLive(session.copilot_session_id)) return `It is open in another ${cliName(session.cli)} window.`;
   if (session.status !== 'idle') return 'It is busy.';
   return null;
 }
@@ -2506,6 +2516,7 @@ async function runTodo(todo: TodoRow): Promise<TodoFireResult> {
       tabId: todo.tab_id,
       permissionMode: todo.permission_mode ?? undefined,
       noAskUser: false,
+      cli: todo.machine_id ? REMOTE_CLI : undefined,
     });
     if (todo.machine_id) {
       setSessionMachine(session.id, todo.machine_id);
@@ -3319,7 +3330,7 @@ function enforceCopilotAccess(req: express.Request, res: express.Response): bool
   if (!canAccessCopilotSession(requester.id, param(req, 'id'))) {
     res.status(403).json({
       error: 'Access denied',
-      reason: 'No sharing link grants this session access to that Copilot session.',
+      reason: 'No sharing link grants this session access to that conversation.',
     });
     return false;
   }
@@ -3329,7 +3340,7 @@ function enforceCopilotAccess(req: express.Request, res: express.Response): bool
 app.get('/api/copilot-sessions/:id/turns', (req, res) => {
   if (!enforceCopilotAccess(req, res)) return;
   if (!copilotSessionExists(req.params.id)) {
-    return res.status(404).json({ error: 'Unknown Copilot session' });
+    return res.status(404).json({ error: 'Unknown conversation' });
   }
   const token = readToken(req);
   const requester = token ? getSessionByToken(token) : null;
@@ -3340,7 +3351,7 @@ app.get('/api/copilot-sessions/:id/turns', (req, res) => {
 app.get('/api/copilot-sessions/:id/summary', (req, res) => {
   if (!enforceCopilotAccess(req, res)) return;
   if (!copilotSessionExists(req.params.id)) {
-    return res.status(404).json({ error: 'Unknown Copilot session' });
+    return res.status(404).json({ error: 'Unknown conversation' });
   }
   res.json({ summary: getCopilotSessionSummary(req.params.id) });
 });
@@ -3795,12 +3806,12 @@ app.patch('/api/sessions/:id/copilot-link', async (req, res, next) => {
   // Reject ids that do not exist, so a typo can never look like an empty session
   if (copilotSessionId) {
     if (!isStoreAvailable()) {
-      return res.status(503).json({ error: 'Copilot session store is not readable' });
+      return res.status(503).json({ error: 'The conversation history is not readable' });
     }
     if (!copilotSessionExists(copilotSessionId)) {
       return res.status(404).json({
-        error: 'Unknown Copilot session',
-        detail: `No session with id ${copilotSessionId} exists in the Copilot store.`,
+        error: 'Unknown conversation',
+        detail: `No Copilot or Claude conversation with id ${copilotSessionId} exists on this computer.`,
       });
     }
   }
@@ -4153,7 +4164,7 @@ function openSessionTerminal(sessionId: string, rawPrompt: unknown, res: any) {
     }
     if (session.copilot_session_id && isSessionLive(session.copilot_session_id)) {
       return res.status(409).json({
-        error: 'Copilot session is already live outside a managed terminal',
+        error: `This ${cliName(session.cli)} conversation is already live outside a managed terminal`,
         detail: 'Stop or focus that runtime manually before starting a new managed terminal.',
       });
     }
@@ -4338,13 +4349,14 @@ function spawnNewTerminal(sessionId: string, sessionName: string, res: any, firs
       conversationId = randomUUID();
       linkTerminalConversation(sessionId, conversationId);
     }
+    const folderNote = projectFolderNote(launchPermissions.allowedPaths);
     const claudeOptions = {
       agentSlug,
       conversationId,
       resume: claudeConversationExists(conversationId),
       permissions: launchPermissions,
       pluginDirs: plugins.dirs,
-      modelArgs: claudeModelArgs(session),
+      modelArgs: [...claudeModelArgs(session), ...(folderNote ? ['--append-system-prompt', folderNote] : [])],
     };
     if (process.platform === 'win32') {
       spawnWindowsTerminal(sessionId, sessionName, workspaceDir,
@@ -4432,7 +4444,7 @@ function spawnWindowsTerminal(
   copilotArgs: string[],
   launchPermissions: { mode: PermissionMode; noAskUser: boolean; pluginKeys: string[] },
   res: any,
-  executable: 'copilot' | 'claude' = 'copilot'
+  executable: SessionCli = 'copilot'
 ) {
   const { execFile } = require('child_process');
   const runtimeId = buildWindowsTerminalRuntimeId(sessionId, randomUUID());
@@ -4588,14 +4600,15 @@ app.get('/api/sessions/:id/chat', async (req, res, next) => {
     const conversation = !selected
       ? { status: 'empty' as const, reason: null, messages: [], earlier: false }
       : sessionCli(session) === 'claude'
-        ? { status: 'unavailable' as const, reason: 'Chat history is shown for Copilot sessions only.', messages: [], earlier: false }
+        ? readClaudeChatMessages(selected)
         : await readChatMessages(selected);
     const turn = latestChatTurn(session.id);
     res.json({
       copilotSessionId: selected,
       ...conversation,
       ...chatRoute(session),
-      busy: !!runningTurnFor(session.id) || (!!selected && isSessionTurnRunning(selected)),
+      busy: !!runningTurnFor(session.id) || (!!selected && (sessionCli(session) === 'claude'
+        ? hasManagedTerminalRuntime(session) && isClaudeTurnRunning(selected) : isSessionTurnRunning(selected))),
       turn: turn && {
         id: turn.id, status: turn.status, error: turn.error, prompt: turn.prompt,
         started_at: turn.started_at, completed_at: turn.completed_at,
@@ -4940,7 +4953,7 @@ configureCaptainRuns({
     if (hasManagedTerminalRuntime(session) || hasRemoteTerminal(session.id)) return 'its terminal is open. Ask there, or close it first.';
     if (isMessageDeliveryRunning(session.id)) return 'it is reading its messages. Try again in a moment.';
     if (session.copilot_session_id && isConversationRunning(session.copilot_session_id)) return 'a scheduled agent is working in its conversation.';
-    if (session.copilot_session_id && isSessionLive(session.copilot_session_id)) return 'it is open in another Copilot window. Close it first.';
+    if (session.copilot_session_id && isSessionLive(session.copilot_session_id)) return `it is open in another ${cliName(session.cli)} window. Close it first.`;
     return null;
   },
   findCopilotSession: (session) => autoBindCopilotSession(session),
@@ -5030,7 +5043,7 @@ initMessaging({
     if (!current || current.copilot_session_id) return;
     const updated = updateSession(sessionId, { copilot_session_id: copilotSessionId });
     if (!updated) return;
-    console.log(`[messaging] Bound session ${sessionId} to Copilot session ${copilotSessionId}`);
+    console.log(`[messaging] Bound session ${sessionId} to conversation ${copilotSessionId}`);
     const affected = workspaceContextConsumersFor([sessionId]);
     for (const id of affected) syncWorkspace(id);
     broadcast({ type: 'session:updated', session: updated });
@@ -5095,7 +5108,7 @@ configureScheduledAgents({
       return `The session "${owner.name}" is reading its messages in this conversation. Try again when it finishes.`;
     }
     if (owner && owner.status !== 'idle') return `The session "${owner.name}" is busy in this conversation. Try again when it finishes.`;
-    if (isSessionLive(copilotSessionId)) return 'This conversation is open in another Copilot window. Close it first, then try again.';
+    if (isSessionLive(copilotSessionId)) return 'This conversation is open in another window. Close it first, then try again.';
     return null;
   },
 });
@@ -5126,6 +5139,7 @@ function handleWsMessage(ws: WebSocket, msg: any) {
       }
       scheduleSessionInvalidations('timeline', [session.id]);
     }, {
+      cli: sessionCli(session),
       onError: (error) => console.error('[conversation] Selected log watcher failed:', error.message),
     }));
     // Close the fetch/subscribe race with one refresh after installing the watch.
@@ -5188,10 +5202,9 @@ setInterval(() => {
       const processStatus = classifyProcesses(state.slice(3).split('|'), isListening(sessionId));
       let turnRunning = false;
       let runningSubagents = 0;
-      if (current.copilot_session_id && sessionCli(current) === 'claude') {
-        turnRunning = isClaudeTurnRunning(current.copilot_session_id);
-      } else if (current.copilot_session_id) {
-        turnRunning = isSessionTurnRunning(current.copilot_session_id);
+      if (current.copilot_session_id) {
+        turnRunning = sessionCli(current) === 'claude'
+          ? isClaudeTurnRunning(current.copilot_session_id) : isSessionTurnRunning(current.copilot_session_id);
         runningSubagents =
           subagentSnapshots.get(sessionId)?.running
           ?? readSessionSubagents(current).running;
@@ -5295,8 +5308,11 @@ setInterval(() => {
   for (const session of getAllSessions()) {
     if (sessionCli(session) !== 'claude' || !session.copilot_session_id) continue;
     seen.add(session.id);
-    const signature = claudeHistorySignature([session.copilot_session_id]);
-    if (claudeTranscriptSignatures.get(session.id) !== signature) {
+    const signature = claudeHistorySignature(session.copilot_session_id);
+    const updated = claudeTranscriptSignatures.get(session.id) !== signature;
+    // A sub-agent that stops without a word only shows by the time that passes.
+    if (updated || subagentSnapshots.get(session.id)?.running) broadcastSubagentSummary(session.id);
+    if (updated) {
       if (claudeTranscriptSignatures.has(session.id)) changed.push(session.id);
       claudeTranscriptSignatures.set(session.id, signature);
     }
@@ -5435,7 +5451,7 @@ function autoBindCopilotSession(session: SessionWithAgents): string | null {
   const updated = updateSession(session.id, { copilot_session_id: found });
   if (!updated) return null;
 
-  console.log(`[copilot] Bound session ${session.id} to Copilot session ${found}`);
+  console.log(`[sessions] Bound session ${session.id} to conversation ${found}`);
   const affected = workspaceContextConsumersFor([session.id]);
   for (const sessionId of affected) syncWorkspace(sessionId);
   broadcast({ type: 'session:updated', session: updated });
@@ -5573,7 +5589,7 @@ async function pollWindowsManagedRuntime(sessionId: string): Promise<void> {
 
     let summary: ReturnType<typeof withSubagentPolicy>;
     try {
-      summary = withSubagentPolicy(session.id, getSubagentSummary(copilotId));
+      summary = withSubagentPolicy(session.id, readSubagentSummary({ ...session, copilot_session_id: copilotId }));
     } catch {
       return;
     }

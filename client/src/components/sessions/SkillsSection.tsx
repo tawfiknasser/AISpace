@@ -8,8 +8,8 @@ import IconButton from '../common/IconButton';
 /**
  * The skill library, and which of them this project attaches.
  *
- * A skill is written into every session on the tab as
- * `.github/skills/<slug>/SKILL.md`, which is where Copilot looks for them.
+ * A skill is written into every session on the tab as `<slug>/SKILL.md` in the
+ * folder its CLI looks in: `.github/skills` or `.claude/skills`.
  */
 export default function SkillsSection({
   selected,
@@ -49,7 +49,7 @@ export default function SkillsSection({
         <IconButton
           onClick={() => setEditing(editing === 'new' ? null : 'new')}
           className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-canvas-muted hover:text-canvas-accent hover:bg-canvas-accent/10"
-          tooltip="Create a reusable Copilot skill"
+          tooltip="Create a reusable skill"
         >
           <Plus size={11} />
           New
@@ -57,7 +57,7 @@ export default function SkillsSection({
       </div>
 
       <p className="text-[11px] text-canvas-muted leading-snug mb-2">
-        Tick a skill to write it into every session on this page. Copilot picks it
+        Tick a skill to write it into every session on this page. The AI picks it
         up automatically from the session's workspace.
       </p>
 
@@ -165,7 +165,7 @@ function SkillEditor({ skill, onClose }: { skill?: Skill; onClose: () => void })
       <input
         value={description}
         onChange={(e) => setDescription(e.target.value)}
-        placeholder="When should Copilot use this skill?"
+        placeholder="When should the AI use this skill?"
         className={field}
       />
       <textarea

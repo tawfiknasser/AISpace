@@ -5,6 +5,11 @@ import { randomUUID } from 'crypto';
 import { TextDecoder } from 'util';
 import type { RequestHandler } from 'express';
 import { getDb } from '../../db/db';
+import { claudeConfigDir, findClaudeTranscript } from '../../cli/claude-history';
+import {
+  claudeBlocks, claudeSubagentFiles, claudeTaskNotification, claudeText, isClaudeAgentTool, isClaudeInterruption, isClaudeWrapper,
+} from '../../cli/claude-transcript';
+import { cliName, sessionCli, type SessionCli } from '../../cli/session-cli';
 import {
   ACTIVITY_DETAIL_LIMITS, activityDetailStats, attachActivityDetails, redactActivityText,
   type ActivityExecutionDetails, type RecordedActivityInput,
@@ -29,7 +34,7 @@ export type ActivityState =
 export interface ActivityEvent {
   id: string;
   sequence: number;
-  source: 'manager' | 'copilot';
+  source: 'manager' | SessionCli;
   kind: ActivityKind;
   timestamp: string;
   title: string;
@@ -80,6 +85,7 @@ interface ActivitySession {
   status?: 'idle' | 'running' | 'waiting';
   created_at?: string;
   updated_at?: string;
+  cli?: SessionCli;
   copilot_session_id: string | null;
 }
 
@@ -123,7 +129,9 @@ function warn(result: SessionActivity, code: string, message: string, truncated 
   result.warnings.push({ code, message });
 }
 
-function normalizedCopilotEvent(
+/** One recorded event, in the terms Copilot's event log uses. */
+function normalizedEvent(
+  cli: SessionCli,
   value: Record<string, unknown>,
   offset: number
 ): Omit<ActivityEvent, 'sequence'> | null {
@@ -136,8 +144,8 @@ function normalizedCopilotEvent(
     ? value.id
     : `offset-${offset}`;
   const base = {
-    id: `copilot:${eventId}`,
-    source: 'copilot' as const,
+    id: `${cli}:${eventId}`,
+    source: cli,
     timestamp: timestamp(value.timestamp),
     detail: '',
     toolName: null,
@@ -155,11 +163,14 @@ function normalizedCopilotEvent(
   if (type === 'assistant.turn_end') {
     return { ...base, kind: 'turn', title: 'Assistant turn completed', state: 'completed' };
   }
+  if (type === 'user.interrupted') {
+    return { ...base, kind: 'turn', title: 'Turn interrupted', state: 'stopped' };
+  }
   if (type === 'session.start' || type === 'session.resume') {
-    return { ...base, kind: 'process', title: type === 'session.start' ? 'Copilot process started' : 'Copilot process resumed', state: 'started' };
+    return { ...base, kind: 'process', title: type === 'session.start' ? `${cliName(cli)} process started` : `${cliName(cli)} process resumed`, state: 'started' };
   }
   if (type === 'session.shutdown') {
-    return { ...base, kind: 'process', title: 'Copilot process stopped', state: 'stopped' };
+    return { ...base, kind: 'process', title: `${cliName(cli)} process stopped`, state: 'stopped' };
   }
   if (type === 'subagent.started') {
     return {
@@ -172,7 +183,7 @@ function normalizedCopilotEvent(
     };
   }
   if (type === 'subagent.failed' || type === 'session.error') {
-    return { ...base, kind: 'process', title: type === 'subagent.failed' ? 'Subagent failed' : 'Copilot session error', state: 'failed' };
+    return { ...base, kind: 'process', title: type === 'subagent.failed' ? 'Subagent failed' : `${cliName(cli)} session error`, state: 'failed' };
   }
   if (type === 'subagent.configured') {
     return { ...base, kind: 'process', title: 'Subagent configured', state: 'updated' };
@@ -195,6 +206,68 @@ function normalizedCopilotEvent(
   return null;
 }
 
+type RecordedEvent = Record<string, unknown> & { type: string };
+
+/**
+ * Turns Claude transcript lines into the events Copilot's log has. Thinking is
+ * left out, and a sub-agent sent to the background ends with the notification
+ * Claude gets later, not with the tool result that only confirms its launch.
+ */
+function claudeEventReader(): (entry: Record<string, any>) => RecordedEvent[] {
+  const agents = new Set<string>();
+  return (entry) => {
+    const message = entry.message;
+    if (entry.isSidechain === true || !message || typeof message !== 'object') return [];
+    const events: RecordedEvent[] = [];
+    const add = (type: string, data: Record<string, unknown>) => {
+      const id = typeof entry.uuid === 'string' ? `${entry.uuid}${events.length ? `:${events.length}` : ''}` : undefined;
+      events.push({ id, type, timestamp: entry.timestamp, data });
+    };
+    const text = claudeText(message.content);
+    const blocks = claudeBlocks(message.content);
+    if (entry.type === 'assistant') {
+      if (text) add(entry.isApiErrorMessage === true ? 'session.error' : 'assistant.message', { content: text, message: text });
+      for (const { type, id, name, input } of blocks) {
+        if (type !== 'tool_use') continue;
+        if (isClaudeAgentTool(name)) {
+          if (id) agents.add(id);
+          add('subagent.started', {
+            toolCallId: id, name: input?.name, agentType: input?.subagent_type, description: input?.description,
+            mode: input?.run_in_background === true ? 'background' : undefined, model: input?.model,
+          });
+        } else {
+          add('tool.execution_start', { toolCallId: id, toolName: name, arguments: input });
+        }
+      }
+      return events;
+    }
+    if (entry.type !== 'user') return [];
+    for (const { type, tool_use_id: toolCallId, is_error: failed, content } of blocks) {
+      if (type !== 'tool_result') continue;
+      const launched = entry.toolUseResult;
+      if (toolCallId && agents.has(toolCallId)) {
+        if (launched?.isAsync === true) continue;
+        agents.delete(toolCallId);
+        add(failed ? 'subagent.failed' : 'subagent.completed', { toolCallId, [failed ? 'error' : 'result']: launched?.content ?? content });
+      } else {
+        add('tool.execution_complete', { toolCallId, success: failed !== true, [failed ? 'error' : 'result']: content });
+      }
+    }
+    const notification = claudeTaskNotification(text);
+    if (notification) {
+      const { toolCallId, failed, result, summary } = notification;
+      if (toolCallId && agents.delete(toolCallId)) {
+        add(failed ? 'subagent.failed' : 'subagent.completed', { toolCallId, [failed ? 'error' : 'result']: result ?? summary });
+      }
+    } else if (isClaudeInterruption(text)) {
+      add('user.interrupted', {});
+    } else if (text && !events.length && entry.isMeta !== true && entry.isCompactSummary !== true && !isClaudeWrapper(text)) {
+      add('user.message', { content: text });
+    }
+    return events;
+  };
+}
+
 function stableActivity(events: Array<Omit<ActivityEvent, 'sequence'> | ActivityEvent>): ActivityEvent[] {
   const byId = new Map<string, Omit<ActivityEvent, 'sequence'> | ActivityEvent>();
   for (const event of events) byId.set(event.id, event);
@@ -210,9 +283,9 @@ function stableActivity(events: Array<Omit<ActivityEvent, 'sequence'> | Activity
 
 export function mergeActivityEvents(
   control: Array<Omit<ActivityEvent, 'sequence'> | ActivityEvent>,
-  copilot: Array<Omit<ActivityEvent, 'sequence'> | ActivityEvent>
+  recorded: Array<Omit<ActivityEvent, 'sequence'> | ActivityEvent>
 ): ActivityEvent[] {
-  return stableActivity([...control, ...copilot]);
+  return stableActivity([...control, ...recorded]);
 }
 
 export function recordSessionActivity(
@@ -300,23 +373,69 @@ export function getControlActivity(session: ActivitySession): ActivityEvent[] {
   ]);
 }
 
+interface ActivityLog {
+  cli: SessionCli;
+  /** The log's folder, which must be a real one directly under `root`. */
+  root: string;
+  folder: string;
+  file: string;
+  read: (entry: Record<string, unknown>) => RecordedEvent[];
+  /** Activity known from outside the log. */
+  extra?: () => Array<Omit<ActivityEvent, 'sequence'>>;
+}
+
 export async function readSessionActivity(
   copilotSessionId: string,
   stateDir = process.env.CLI_MANAGER_SESSION_STATE_DIR || path.join(os.homedir(), '.copilot', 'session-state')
 ): Promise<SessionActivity> {
-  const result = emptyActivity(copilotSessionId);
-  if (!COPILOT_ID.test(copilotSessionId)) {
+  return readActivityLog(copilotSessionId, {
+    cli: 'copilot', root: stateDir, folder: copilotSessionId, file: 'events.jsonl', read: (event) => [event as RecordedEvent],
+  });
+}
+
+export async function readClaudeSessionActivity(conversationId: string): Promise<SessionActivity> {
+  const transcript = findClaudeTranscript(conversationId);
+  if (!transcript) {
+    return { ...emptyActivity(conversationId), status: 'unavailable', unavailableReason: 'Claude has not saved this conversation yet.' };
+  }
+  return readActivityLog(conversationId, {
+    cli: 'claude', root: path.join(claudeConfigDir(), 'projects'), folder: path.basename(path.dirname(transcript)),
+    file: path.basename(transcript), read: claudeEventReader(),
+    // While a sub-agent works, Claude writes only to that agent's own file.
+    extra: () => {
+      const writtenMs = fs.statSync(transcript).mtimeMs;
+      return claudeSubagentFiles(transcript).filter((agent) => agent.modifiedMs > writtenMs).map((agent) => ({
+        id: `claude:agent-${agent.agentId}:progress`, source: 'claude', kind: 'process', title: 'Subagent working', detail: '',
+        timestamp: new Date(agent.modifiedMs).toISOString(), state: 'running', toolName: null,
+      }));
+    },
+  });
+}
+
+const ACTIVITY_READERS: Record<SessionCli, (conversationId: string) => Promise<SessionActivity>> = {
+  copilot: (id) => readSessionActivity(id),
+  claude: readClaudeSessionActivity,
+};
+
+/** The recorded activity of a conversation, from the log its CLI writes. */
+export function readCliActivity(conversationId: string, cli: SessionCli): Promise<SessionActivity> {
+  return ACTIVITY_READERS[cli](conversationId);
+}
+
+async function readActivityLog(conversationId: string, log: ActivityLog): Promise<SessionActivity> {
+  const result = emptyActivity(conversationId);
+  if (!COPILOT_ID.test(conversationId)) {
     result.status = 'unavailable';
-    result.unavailableReason = 'The linked Copilot session ID is not valid.';
+    result.unavailableReason = `The linked ${cliName(log.cli)} session ID is not valid.`;
     return result;
   }
 
   let handle: fs.promises.FileHandle | undefined;
   try {
-    const root = await fs.promises.realpath(stateDir);
-    const directory = path.join(root, copilotSessionId);
+    const root = await fs.promises.realpath(log.root);
+    const directory = path.join(root, log.folder);
     const directoryStat = await fs.promises.lstat(directory);
-    const file = path.join(directory, 'events.jsonl');
+    const file = path.join(directory, log.file);
     if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()
       || await fs.promises.realpath(directory) !== directory) {
       throw Object.assign(new Error('unsafe directory'), { code: 'EINVAL' });
@@ -375,13 +494,14 @@ export async function readSessionActivity(
         if (!line) continue;
         const value = JSON.parse(line);
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid');
-        const normalized = normalizedCopilotEvent(value, offset);
-        if (normalized) {
+        for (const event of log.read(value)) {
+          const normalized = normalizedEvent(log.cli, event, offset);
+          if (!normalized) continue;
           events.push(normalized);
           recorded.set(normalized.id, {
-            id: normalized.id, offset, type: value.type, timestamp: value.timestamp,
-            recordedId: value.id, agentId: value.agentId,
-            data: value.data && typeof value.data === 'object' && !Array.isArray(value.data) ? value.data : {},
+            id: normalized.id, offset, type: event.type, timestamp: event.timestamp,
+            recordedId: event.id, agentId: event.agentId,
+            data: event.data && typeof event.data === 'object' && !Array.isArray(event.data) ? event.data as Record<string, unknown> : {},
           });
         }
       } catch {
@@ -389,6 +509,7 @@ export async function readSessionActivity(
         else result.window.malformedLines++;
       }
     }
+    events.push(...log.extra?.() ?? []);
     result.window.omittedEvents = Math.max(0, events.length - ACTIVITY_LIMITS.maxEvents);
     result.events = stableActivity(events);
     attachActivityDetails(result.events, recorded);
@@ -410,7 +531,7 @@ export async function readSessionActivity(
     if (result.window.incompleteTail) warn(result, 'incomplete_tail', 'A partially written final event was skipped.');
   } catch {
     result.status = 'unavailable';
-    result.unavailableReason = 'No safely readable activity log is available for the linked Copilot session.';
+    result.unavailableReason = `No safely readable activity log is available for the linked ${cliName(log.cli)} session.`;
   } finally {
     await handle?.close();
   }
@@ -421,7 +542,7 @@ type ActivitySessionLookup = (id: string) => ActivitySession | undefined | null;
 
 export function createSessionActivityHandler(
   getSession: ActivitySessionLookup,
-  readActivity: (copilotId: string) => Promise<SessionActivity> = readSessionActivity,
+  readActivity: (conversationId: string, cli: SessionCli) => Promise<SessionActivity> = readCliActivity,
   readControl: (session: ActivitySession) => ActivityEvent[] = getControlActivity
 ): RequestHandler {
   return async (req, res) => {
@@ -439,7 +560,7 @@ export function createSessionActivityHandler(
       }
       const control = readControl(session);
       const result = session.copilot_session_id
-        ? await readActivity(session.copilot_session_id)
+        ? await readActivity(session.copilot_session_id, sessionCli(session))
         : emptyActivity(null);
       const uniqueBeforeLimit = new Set([...control, ...result.events].map((event) => event.id)).size;
       result.events = mergeActivityEvents(control, result.events);
@@ -448,7 +569,7 @@ export function createSessionActivityHandler(
       if (mergeOmissions > 0) {
         result.window.omittedEvents += mergeOmissions;
         warn(result, 'combined_event_limit',
-          `${mergeOmissions} earlier normalized event(s) were omitted after combining AI Space and Copilot activity.`, true);
+          `${mergeOmissions} earlier normalized event(s) were omitted after combining AI Space and ${cliName(sessionCli(session))} activity.`, true);
       }
       result.window.eventCount = result.events.length;
       result.status = result.events.length ? 'available' : result.status;

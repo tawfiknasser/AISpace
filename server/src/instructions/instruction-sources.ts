@@ -2,11 +2,14 @@ import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { getReposForSession, type Repo } from '../projects/repos';
+import { REPO_INSTRUCTION_FILES, getReposForSession, type Repo } from '../projects/repos';
+import { sessionCli } from '../cli/session-cli';
+import { getSession } from '../nodes/sessions/sessions';
 import { getWorkspaceDir } from '../nodes/sessions/session-workspace';
 
 export type InstructionSourceKind =
   | 'generated-copilot'
+  | 'generated-claude'
   | 'generated-agents'
   | 'repository-instructions'
   | 'repository-readme';
@@ -91,16 +94,27 @@ function localSource(
 function generatedSources(sessionId: string): ResolvedInstructionSource[] {
   const workspace = getWorkspaceDir(sessionId);
   return [
-    localSource(
-      'workspace:copilot',
-      'generated-copilot',
-      'Copilot instructions',
-      'Generated session workspace',
-      workspace,
-      '.github/copilot-instructions.md',
-      null,
-      null
-    ),
+    sessionCli(getSession(sessionId)) === 'claude'
+      ? localSource(
+          'workspace:claude',
+          'generated-claude',
+          'CLAUDE.md',
+          'Generated session workspace',
+          workspace,
+          'CLAUDE.md',
+          null,
+          null
+        )
+      : localSource(
+          'workspace:copilot',
+          'generated-copilot',
+          'Copilot instructions',
+          'Generated session workspace',
+          workspace,
+          '.github/copilot-instructions.md',
+          null,
+          null
+        ),
     localSource(
       'workspace:agents',
       'generated-agents',
@@ -138,7 +152,7 @@ function repoSources(repo: Repo): ResolvedInstructionSource[] {
   }
 
   let instructionPath: string | null = null;
-  for (const candidate of ['.github/copilot-instructions.md', 'AGENTS.md']) {
+  for (const candidate of REPO_INSTRUCTION_FILES) {
     if (fs.existsSync(path.join(repo.repo_path, candidate))) {
       instructionPath = candidate;
       break;

@@ -30,7 +30,7 @@ function check(name: string, ok: boolean, detail = '') {
 }
 
 async function main() {
-  const session = createSession('Instruction source test');
+  const session = createSession({ name: 'Instruction source test', cli: 'copilot' });
   prepareSessionWorkspace(session.id, session.name);
 
   const instructions = 'x'.repeat(4500);
@@ -76,6 +76,13 @@ async function main() {
     repoInstructions?.truncation_reason.includes('4,000 of 4,500')
   );
   check('short README is marked complete', readme?.truncated === false);
+
+  const claude = createSession({ name: 'Claude source test', cli: 'claude' });
+  prepareSessionWorkspace(claude.id, claude.name, [], null, { cli: 'claude' });
+  check(
+    'a Claude session lists the files Claude reads',
+    getInstructionSources(claude.id).slice(0, 2).map((source: any) => source.label).join() === 'CLAUDE.md,AGENTS.md'
+  );
 
   const calls: { command: string; args: string[] }[] = [];
   const opener = ((command: string, args: string[], callback: (error: Error | null) => void) => {

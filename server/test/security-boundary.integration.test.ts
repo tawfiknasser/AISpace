@@ -411,7 +411,7 @@ async function main() {
         ...capabilityHeaders(local.loopbackUrl),
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ name: 'Security fixture' }),
+      body: JSON.stringify({ name: 'Security fixture', cli: 'copilot' }),
     });
     assert.equal(created.response.status, 201);
     const sessionId = created.body.id;

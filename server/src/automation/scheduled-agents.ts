@@ -6,12 +6,16 @@ import { Router } from 'express';
 import { v4 as uuid } from 'uuid';
 import { getDb } from '../db/db';
 import { launchCopilot } from '../machines/machines';
+import { buildClaudeBackgroundArgs, createClaudeOutputReader } from '../cli/claude-run';
+import { cliDefaults } from '../cli/cli-defaults';
+import { CLAUDE_MODEL_ALIASES } from '../cli/cli-support';
 import { identitySessionId } from '../agents/agent-identity';
 import { getPluginSource, discoverPlugins } from '../instructions/plugins';
-import { buildCopilotPermissionArgs, buildCopilotPluginArgs } from '../nodes/sessions/terminal-status';
+import { claudeModelArgs, buildCopilotPermissionArgs, buildCopilotPluginArgs } from '../nodes/sessions/terminal-status';
 import type { PermissionMode } from '../nodes/sessions/sessions';
 import { dataRoot } from '../db/data-root';
 import { execOsascript } from '../system/mac-gui';
+import { SKILLS_DIR, cliName, cliStartError, type SessionCli } from '../cli/session-cli';
 
 export const SCHEDULED_AGENTS_DIR =
   process.env.CLI_MANAGER_SCHEDULED_AGENTS_DIR ||
@@ -74,6 +78,8 @@ export interface ScheduledAgentRunRow {
   read_at: string | null;
   delivery: string;
   copilot_session_id: string | null;
+  /** The CLI that ran it; only that CLI can continue the conversation. */
+  cli: SessionCli;
   cwd: string | null;
   /** The user's request when this run continues an earlier run's conversation. */
   prompt: string | null;
@@ -511,13 +517,13 @@ export function spacePromptForAgent(agentId: string): string | null {
     `You belong to the AI Space project "${tab.name}". Your work is for that project.`,
     sessions.length ? `Sessions in it: ${sessions.map((s) => `"${s.name}"`).join(', ')}.` : 'It has no sessions yet.',
   ];
-  const identity = db.prepare('SELECT id FROM sessions WHERE scheduled_agent_id = ?').get(agent.id) as { id: string } | undefined;
-  if (identity) lines.push('', ...agentAccessPrompt(identity.id, agent.permission_mode));
+  const identity = db.prepare('SELECT id, cli FROM sessions WHERE scheduled_agent_id = ?').get(agent.id) as { id: string; cli: SessionCli } | undefined;
+  if (identity) lines.push('', ...agentAccessPrompt(identity.id, identity.cli, agent.permission_mode));
   return lines.join('\n');
 }
 
 /** Tells a space agent how to reach the nodes the user connected to its card on the map. */
-function agentAccessPrompt(identityId: string, permissionMode: string): string[] {
+function agentAccessPrompt(identityId: string, identityCli: SessionCli, permissionMode: string): string[] {
   const db = getDb();
   const names = (sql: string): string[] => (db.prepare(sql).all({ id: identityId }) as { label: string }[]).map((row) => row.label);
   const connected = [
@@ -534,7 +540,7 @@ function agentAccessPrompt(identityId: string, permissionMode: string): string[]
     'You have your own AI Space identity for this run. Your environment has $AI_SPACE_API (the server URL) and $AI_SPACE_TOKEN (your token).',
     'Call the agent API with the token header, for example:',
     'curl -s -H "X-CLI-Manager-Token: $AI_SPACE_TOKEN" "$AI_SPACE_API/api/agent/cognition"',
-    'Your folder (added to this run) has AGENTS.md and the skills under .github/skills that describe each API: databases, documents, functions, queues, group chats, messages and triggers.',
+    `Your folder (added to this run) has AGENTS.md and the skills under ${SKILLS_DIR[identityCli]} that describe each API: databases, documents, functions, queues, group chats, messages and triggers.`,
     connected.length
       ? `Connected to you on the map: ${connected.join('; ')}.`
       : 'Nothing is connected to you on the map yet. The user can draw a line from your card to a node to give you access.',
@@ -656,7 +662,8 @@ export function buildScheduledCopilotArgs(
       { nonInteractive: true },
     ),
     ...buildCopilotPluginArgs(pluginDirs),
-    ...(agent.model ? ['--model', agent.model] : []),
+    // Picked while Claude was the default CLI; Copilot does not know these names.
+    ...(agent.model && !CLAUDE_MODEL_ALIASES.includes(agent.model) ? ['--model', agent.model] : []),
   ];
 }
 
@@ -665,11 +672,13 @@ export function buildScheduledCopilotArgs(
 // ---------------------------------------------------------------------------
 
 export interface AgentExecution {
+  /** Which CLI `args` are for; Copilot when missing. */
+  cli?: SessionCli;
   /** Session whose machine runs this; omitted runs on this computer. */
   sessionId?: string;
   args: string[];
   cwd: string;
-  /** Extra environment for the Copilot process (for example the agent's AI Space token). */
+  /** Extra environment for the CLI process (for example the agent's AI Space token). */
   env?: Record<string, string>;
   signal: AbortSignal;
   onActivity: (text: string) => void;
@@ -738,11 +747,11 @@ export function createAgentOutputReader(onActivity: (text: string) => void, onSe
   };
 }
 
-export const executeWithCopilot: AgentExecutor = ({ sessionId, args, cwd, env: extraEnv, signal, onActivity, onSession }) =>
+export const executeWithCopilot: AgentExecutor = ({ cli, sessionId, args, cwd, env: extraEnv, signal, onActivity, onSession }) =>
   new Promise<string>((resolve, reject) => {
     const { CLI_MANAGER_CAPABILITY_TOKEN: _capability, ...env } = process.env;
-    const child = launchCopilot({ sessionId: sessionId ?? null, args, cwd, env: { ...env, ...extraEnv } });
-    const reader = createAgentOutputReader(onActivity, onSession);
+    const child = launchCopilot({ cli, sessionId: sessionId ?? null, args, cwd, env: { ...env, ...extraEnv } });
+    const reader = (cli === 'claude' ? createClaudeOutputReader : createAgentOutputReader)(onActivity, onSession);
     let errors = '';
     let reason: string | null = null;
     let forceKill: ReturnType<typeof setTimeout> | undefined;
@@ -772,7 +781,7 @@ export const executeWithCopilot: AgentExecutor = ({ sessionId, args, cwd, env: e
       clearTimeout(forceKill);
       signal.removeEventListener('abort', abort);
       if (reason) return reject(new Error(reason));
-      if (spawnError) return reject(new Error(`Could not start Copilot: ${spawnError.message}`));
+      if (spawnError) return reject(new Error(cliStartError(cli, spawnError)));
       try { resolve(reader.end()); }
       catch (error) {
         const detail = errors.trim() ? ` ${errors.trim().slice(-600)}` : '';
@@ -915,7 +924,7 @@ export interface SchedulerOptions {
   conversationBusy?: (copilotSessionId: string) => string | null;
   /** Extra prompt section for an agent (for example the release it follows), or null. */
   promptExtra?: (agentId: string) => string | null;
-  /** A space agent's AI Space identity for a run: env for the Copilot process and folders it may read. */
+  /** A space agent's AI Space identity for a run: env for the CLI process and folders it may read. */
   identity?: (agentId: string) => { env: Record<string, string>; dirs: string[] } | null;
   /** Sees every finished run and may return a cleaned report to store instead. */
   onRunFinished?: (run: { agentId: string; runId: string; status: RunStatus; report: string | null; error: string | null; finishedAt: string }) => string | null;
@@ -979,11 +988,12 @@ export function startRun(agentId: string, trigger: RunTrigger, followUp?: Follow
   const runId = uuid();
   const workFolder = followUp?.parent.cwd || agentWorkFolder(agent);
   const conversation = followUp?.parent.copilot_session_id ?? null;
+  const cli = followUp?.parent.cli ?? cliDefaults().cli;
   const db = getDb();
   db.prepare(`
-    INSERT INTO scheduled_agent_runs (id, agent_id, trigger, status, started_at, cwd, copilot_session_id, prompt, parent_run_id)
-    VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?)
-  `).run(runId, agentId, trigger, now.toISOString(), workFolder, conversation, followUp?.request ?? null, followUp?.parent.id ?? null);
+    INSERT INTO scheduled_agent_runs (id, agent_id, trigger, status, started_at, cwd, copilot_session_id, prompt, parent_run_id, cli)
+    VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)
+  `).run(runId, agentId, trigger, now.toISOString(), workFolder, conversation, followUp?.request ?? null, followUp?.parent.id ?? null, cli);
   if (wake) db.prepare('UPDATE scheduled_agent_runs SET woken_by = ? WHERE id = ?').run(wake.note, runId);
   const controller = new AbortController();
   const activity: string[] = [];
@@ -1015,11 +1025,21 @@ export function startRun(agentId: string, trigger: RunTrigger, followUp?: Follow
         });
       let identity: { env: Record<string, string>; dirs: string[] } | null = null;
       try { identity = options.identity?.(agentId) ?? null; } catch (caught) { console.error('[scheduled-agents] identity hook failed:', caught); }
-      const args = buildScheduledCopilotArgs(agent, prompt, resolvePluginDirs(parseJsonArray<string>(agent.plugin_keys)), {
-        dirs: identity?.dirs, urls: identity?.env.AI_SPACE_API ? [identity.env.AI_SPACE_API] : undefined,
-      });
-      if (conversation) args.push(`--session-id=${conversation}`);
+      const pluginDirs = resolvePluginDirs(parseJsonArray<string>(agent.plugin_keys));
+      let args: string[];
+      if (cli === 'claude') {
+        args = buildClaudeBackgroundArgs({
+          prompt, conversationId: conversation, pluginDirs, modelArgs: claudeModelArgs({ model: agent.model }),
+          permissions: { mode: agent.permission_mode, noAskUser: true, allowedPaths: identity?.dirs },
+        });
+      } else {
+        args = buildScheduledCopilotArgs(agent, prompt, pluginDirs, {
+          dirs: identity?.dirs, urls: identity?.env.AI_SPACE_API ? [identity.env.AI_SPACE_API] : undefined,
+        });
+        if (conversation) args.push(`--session-id=${conversation}`);
+      }
       const answer = await options.executor({
+        cli,
         args,
         cwd: workFolder,
         ...(identity ? { env: identity.env } : {}),
@@ -1092,14 +1112,14 @@ export function startRun(agentId: string, trigger: RunTrigger, followUp?: Follow
 
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Ask the agent to continue a finished run: a new run in the same Copilot conversation. */
+/** Ask the agent to continue a finished run: a new run in the same conversation. */
 export function continueRun(runId: string, request: unknown): ScheduledAgentRunRow {
   const parent = getRun(runId);
   if (!parent) throw new ScheduledAgentError('Run not found.', 404);
   if (typeof request !== 'string' || !request.trim()) throw new ScheduledAgentError('Write what the agent should do next.');
   if (request.length > MAX_FOLLOW_UP) throw new ScheduledAgentError(`That request is too long (at most ${MAX_FOLLOW_UP} characters).`);
   if (!parent.copilot_session_id || !CONVERSATION_ID.test(parent.copilot_session_id)) {
-    throw new ScheduledAgentError('This run stopped before Copilot started, so there is no conversation to continue. Use Run now instead.', 409);
+    throw new ScheduledAgentError(`This run stopped before ${cliName(parent.cli)} started, so there is no conversation to continue. Use Run now instead.`, 409);
   }
   if (parent.status === 'running') throw new ScheduledAgentError('This run is still working. Wait for it to finish first.', 409);
   const busy = options.conversationBusy?.(parent.copilot_session_id);
@@ -1107,7 +1127,7 @@ export function continueRun(runId: string, request: unknown): ScheduledAgentRunR
   return startRun(parent.agent_id, 'manual', { parent, request: request.trim() });
 }
 
-/** True while a scheduled run is working in this Copilot conversation. */
+/** True while a scheduled run is working in this conversation. */
 export function isConversationRunning(copilotSessionId: string): boolean {
   return !!getDb().prepare("SELECT 1 FROM scheduled_agent_runs WHERE status = 'running' AND copilot_session_id = ? LIMIT 1")
     .get(copilotSessionId);
@@ -1254,6 +1274,7 @@ function publicRun(row: ScheduledAgentRunRow & { agent_name?: string; agent_avat
       output: row.output,
       activity: parseJsonArray<string>(row.activity),
       delivery: (() => { try { return JSON.parse(row.delivery || '{}'); } catch { return {}; } })(),
+      cli: row.cli,
       copilotSessionId: row.copilot_session_id,
       cwd: row.cwd,
     } : {}),

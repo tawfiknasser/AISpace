@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useStore } from '../../lib/state/store';
 import { setSessionMachine } from '../../lib/api/api';
+import { SESSION_CLI_INFO } from '../../lib/sessions/sessionCli';
 import type { Session } from '../../types';
 import { platformLabel } from '../panels/MachinesPanel';
 
@@ -12,6 +13,7 @@ export default function SessionMachinePicker({ session }: { session: Session }) 
   const current = session.machine_id ?? '';
   const known = !current || machines.some((machine) => machine.id === current);
   const externallyManaged = session.copilot_app_managed === 1;
+  const { label: cliLabel, remote: cliRunsRemotely } = SESSION_CLI_INFO[session.cli ?? 'copilot'];
   // Remote sessions run unattended, which "Confirm sensitive actions" cannot do.
   const needsUnattended = !current && session.permission_mode === 'ask';
 
@@ -40,7 +42,7 @@ export default function SessionMachinePicker({ session }: { session: Session }) 
         >
           <option value="">This computer</option>
           {machines.map((machine) => (
-            <option key={machine.id} value={machine.id} disabled={needsUnattended}>
+            <option key={machine.id} value={machine.id} disabled={needsUnattended || !cliRunsRemotely}>
               {machine.name} · {machine.online ? 'online' : 'offline'}{machine.info.platform ? ` · ${platformLabel(machine.info.platform)}` : ''}
             </option>
           ))}
@@ -51,6 +53,8 @@ export default function SessionMachinePicker({ session }: { session: Session }) 
         <p className="text-[10px] text-canvas-muted">
           Messages, flows and worker runs start this session on that machine. The terminal button opens it in a Copilot window there.
         </p>
+      ) : !cliRunsRemotely && machines.length > 0 ? (
+        <p className="text-[10px] text-canvas-muted">{cliLabel} sessions run on this computer only.</p>
       ) : needsUnattended && machines.length > 0 ? (
         <p className="text-[10px] text-canvas-muted">
           To run it on another machine, first change its permission level from "Confirm sensitive actions"; remote sessions run unattended.

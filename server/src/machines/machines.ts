@@ -13,6 +13,7 @@ import { getWorkspaceDir } from '../nodes/sessions/session-workspace';
 import { isAgentAuthenticatedRoute, LOCAL_CAPABILITY_HEADER } from '../system/local-security';
 import { parseRemoteHistoryUpload, saveRemoteHistory } from '../cli/remote-history';
 import { getCopilotSession } from '../cli/copilot-store';
+import type { SessionCli } from '../cli/session-cli';
 
 /**
  * Remote machines run a session's background work (flows, cognition runs,
@@ -444,6 +445,8 @@ export interface CopilotLaunch {
   args: string[];
   cwd: string;
   env: NodeJS.ProcessEnv;
+  /** Which CLI `args` are for; Copilot when missing. Claude runs on this computer only. */
+  cli?: SessionCli;
 }
 
 /**
@@ -455,8 +458,9 @@ export function launchCopilot(launch: CopilotLaunch): CopilotChild {
   if (!machineId) {
     // Tells the session's message listener not to start: this run must end.
     const env = { ...launch.env, AI_SPACE_BACKGROUND: '1' };
-    return spawn('copilot', launch.args, { cwd: launch.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    return spawn(launch.cli ?? 'copilot', launch.args, { cwd: launch.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   }
+  if (launch.cli === 'claude') throw new MachineError(CLAUDE_REMOTE_UNSUPPORTED, 400);
   return startRemoteJob(machineId, launch.sessionId!, launch.args, launch.cwd) as unknown as CopilotChild;
 }
 

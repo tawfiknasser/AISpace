@@ -1,3 +1,4 @@
+import './copilot-installed';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -111,6 +112,7 @@ async function main() {
   check('rejects huge avatars', throws(() => sa.validateAgentInput({ ...baseInput, avatar: 'data:image/png;base64,' + 'A'.repeat(70_000) }), /too big/));
   check('rejects too many tags', throws(() => sa.validateAgentInput({ ...baseInput, tags: Array.from({ length: 9 }, (_, i) => `t${i}`) }), /at most 8/));
   check('rejects long tags', throws(() => sa.validateAgentInput({ ...baseInput, tags: ['x'.repeat(25)] }), /24 characters/));
+  check('a Claude model name never reaches Copilot', !sa.buildScheduledCopilotArgs({ permission_mode: 'workspace_tools', model: 'opus' }, 'hello', []).includes('--model'));
   const args = sa.buildScheduledCopilotArgs({ permission_mode: 'workspace_tools', model: 'gpt-5.6-sol' }, 'hello', ['/plug']);
   check('args are unattended JSON runs with plugins and model',
     args[0] === '-p' && args[1] === 'hello' && args.includes('--no-ask-user') && args.includes('--allow-all-tools') &&
@@ -398,6 +400,7 @@ async function main() {
   check('inbox items carry the agent avatar field', res.body.items.every((item: any) => 'agentAvatar' in item));
   res = await call('GET', `/runs/${res.body.items[0].id}`);
   check('run detail has output, activity and delivery', 'output' in res.body && Array.isArray(res.body.activity) && typeof res.body.delivery === 'object');
+  check('run detail names the CLI its conversation belongs to', ['copilot', 'claude'].includes(res.body.cli), res.body.cli);
   res = await call('POST', '/runs/done-run/continue', { prompt: '' });
   check('API continue validates the request', res.status === 400);
   res = await call('POST', '/runs/done-run/continue', { prompt: 'And summarize it in one line.' });

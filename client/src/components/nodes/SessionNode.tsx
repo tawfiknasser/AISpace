@@ -6,6 +6,7 @@ import { openInCopilot, openTerminal, closeRemoteTerminal, updateSession, forkSe
 import type { Session } from '../../types';
 import IconButton from '../common/IconButton';
 import { deleteSessionWithRecovery } from '../../lib/sessions/sessionDeletion';
+import { SESSION_CLI_INFO, sessionCliLabel, sessionCliName } from '../../lib/sessions/sessionCli';
 import { hasMessaging, mailboxFor, mixColor, teamFlagsFor } from '../../lib/sessions/messagingView';
 import { platformLabel } from '../panels/MachinesPanel';
 import { cardLookStyle } from '../../lib/graph/nodeLook';
@@ -68,10 +69,11 @@ function SessionNode({ data, id }: NodeProps) {
   const flowRun = flowNode
     ? activeFlow?.current_run?.node_runs.find((item) => item.node_id === flowNode.id)
     : null;
+  const cliName = sessionCliName(session.cli);
   const branchTitle = session.branch
     ? session.branch_source === 'linked_repo'
       ? `Current branch of linked repo${session.branch_repository ? `: ${session.branch_repository}` : ''}`
-      : `Branch recorded by Copilot${session.branch_repository ? `: ${session.branch_repository}` : ''}`
+      : `Branch recorded by ${cliName}${session.branch_repository ? `: ${session.branch_repository}` : ''}`
     : undefined;
 
   const [editing, setEditing] = useState(false);
@@ -352,12 +354,12 @@ function SessionNode({ data, id }: NodeProps) {
         </div>
       </div>
 
-      {/* Copilot session link indicator */}
+      {/* Linked CLI conversation */}
       {session.copilot_session_id && (
         <div className="px-3 py-1 border-b border-canvas-border flex items-center gap-1.5">
           <div className={`w-2 h-2 rounded-full ${summary?.live ? 'bg-emerald-500 animate-pulse' : 'bg-emerald-500/40'}`} />
           <span className="text-[10px] text-emerald-400 font-medium">
-            {session.cli === 'claude' ? (summary?.live ? 'Claude live' : 'Claude linked') : (summary?.live ? 'Copilot live' : 'Copilot linked')}
+            {cliName} {summary?.live ? 'live' : 'linked'}
           </span>
           <span className="text-[10px] text-canvas-muted ml-auto">{session.copilot_session_id.slice(0, 8)}…</span>
         </div>
@@ -375,14 +377,14 @@ function SessionNode({ data, id }: NodeProps) {
         </div>
       )}
 
-      {session.cli === 'claude' && (
+      {session.cli && session.cli !== 'copilot' && (
         <div
           data-testid="cli-badge"
           className="px-3 py-1 border-b border-canvas-border flex items-center gap-1.5"
-          title="This session runs Claude Code instead of GitHub Copilot CLI."
+          title={`This session runs ${sessionCliLabel(session.cli)} instead of ${sessionCliLabel('copilot')}.`}
         >
           <Terminal size={10} className="text-orange-300 shrink-0" />
-          <span className="text-[10px] font-medium text-orange-200">Claude Code</span>
+          <span className="text-[10px] font-medium text-orange-200">{sessionCliLabel(session.cli)}</span>
         </div>
       )}
 
@@ -445,7 +447,7 @@ function SessionNode({ data, id }: NodeProps) {
         </div>
       )}
 
-      {/* Sub-agents spawned by this session's Copilot process */}
+      {/* Sub-agents spawned by this session's CLI process */}
       {summary && summary.violations.length > 0 && (
         <div className="px-3 py-1 border-b border-red-500/30 bg-red-900/20 flex items-center gap-1.5">
           <ShieldAlert size={11} className="text-red-400 shrink-0" />
@@ -521,7 +523,7 @@ function SessionNode({ data, id }: NodeProps) {
           <IconButton
             onClick={handleOpenTerminal}
             className="p-1.5 rounded-md hover:bg-canvas-border text-canvas-muted hover:text-canvas-text transition-colors"
-            tooltip={session.copilot_session_id ? 'Open this chat in Copilot CLI' : 'Start this session in Copilot CLI'}
+            tooltip={`${session.copilot_session_id ? 'Open this chat' : 'Start this session'} in ${SESSION_CLI_INFO[session.cli ?? 'copilot'].shortLabel}`}
           >
             <Terminal size={14} />
           </IconButton>

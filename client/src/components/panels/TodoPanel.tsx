@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlarmClock, Bell, Check, CircleDot, ExternalLink, ListTodo, MessageSquareReply, Pause, Pencil, Play, Plus, RotateCcw, Server, Sparkles, Trash2 } from 'lucide-react';
 import { clearDoneTodos, createTodo, deleteTodo, runTodo, updateTodo } from '../../lib/api/api';
 import { PERMISSION_OPTIONS } from '../../lib/sessions/sessionPermissions';
+import { sessionCliName } from '../../lib/sessions/sessionCli';
+import { useDefaultCli } from '../../hooks/useCli';
 import { useStore } from '../../lib/state/store';
 import {
   ACTION_LABELS, draftFromTodo, draftProblem, emptyTodoDraft, fromLocalInput, groupTodos, outcomeLabel,
@@ -26,7 +28,7 @@ const ACTION_ICONS: Record<TodoAction, React.ReactNode> = {
   follow_up: <MessageSquareReply size={11} aria-hidden="true" />,
 };
 
-function TodoForm({ initial, submitLabel, onSubmit, onCancel }: {
+export function TodoForm({ initial, submitLabel, onSubmit, onCancel }: {
   initial: TodoDraft;
   submitLabel: string;
   onSubmit: (draft: TodoDraft) => Promise<void>;
@@ -36,6 +38,7 @@ function TodoForm({ initial, submitLabel, onSubmit, onCancel }: {
   const sessions = useStore((state) => state.sessions);
   const machines = useStore((state) => state.machines);
   const [draft, setDraft] = useState<TodoDraft>(initial);
+  const defaultCli = useDefaultCli();
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -190,7 +193,7 @@ function TodoForm({ initial, submitLabel, onSubmit, onCancel }: {
           <PromptTemplatesButton value={draft.prompt} onChange={(prompt) => patch({ prompt })} className="mr-2" />
           <span className="text-[10px] text-canvas-muted">
             {draft.action === 'prompt'
-              ? 'At the due time a terminal opens with Copilot already working on it.'
+              ? `At the due time a terminal opens with ${sessionCliName(draft.machineId ? 'copilot' : defaultCli)} already working on it.`
               : 'At the due time the session opens in a terminal with this prompt. If it is busy, it gets it as a message.'}
           </span>
         </label>

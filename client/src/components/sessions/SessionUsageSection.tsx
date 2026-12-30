@@ -6,7 +6,7 @@ import type { Session, SessionUsage } from '../../types';
 
 const REFRESH_MS = 30_000;
 
-/** Tokens, calls and credits this session's Copilot run has used. */
+/** Tokens, calls and credits this session has used. */
 export default function SessionUsageSection({ session }: { session: Session }) {
   const [usage, setUsage] = useState<SessionUsage | null>(null);
   const [error, setError] = useState<string | null>(null);

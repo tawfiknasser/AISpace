@@ -18,6 +18,16 @@ fs.mkdirSync(bin);
 fs.copyFileSync(path.join(__dirname, 'fixtures/messaging-copilot.cjs'), path.join(bin, 'copilot'));
 fs.chmodSync(path.join(bin, 'copilot'), 0o755);
 fs.writeFileSync(launchLog, '');
+// Claude Code answers the same question, and records what it was started with.
+const claudeLog = path.join(root, 'claude.jsonl');
+fs.writeFileSync(path.join(bin, 'claude'), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+require('node:fs').appendFileSync(${JSON.stringify(claudeLog)}, JSON.stringify({ args }) + '\\n');
+const emit = (event) => console.log(JSON.stringify(event));
+emit({ type: 'system', subtype: 'init', session_id: args[args.indexOf('--session-id') + 1] });
+emit({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'find_sessions', input: { query: 'postgres' } }] } });
+emit({ type: 'result', subtype: 'success', result: 'Alpha, says Claude.' });
+`, { mode: 0o755 });
 
 // Copilot's saved history for three conversations.
 const store = new Database(path.join(home, '.copilot', 'session-store.db'));
@@ -285,6 +295,26 @@ async function main() {
   assert.deepEqual(await request(`/api/tabs/${tab.id}/captain`), { session: null, turns: [] });
   const next = await request<{ session: SessionWithAgents }>(`/api/tabs/${tab.id}/captain`, 'POST', {}, undefined, 201);
   assert.notEqual(next.session.id, captainId);
+
+  // While its first answer is on its way, the conversation belongs to the CLI that is writing it.
+  const first = await request<{ turn: Turn }>(`/api/tabs/${tab.id}/captain/ask`, 'POST', { question: 'CAPTAIN_TEST_SLOW' }, undefined, 202);
+  await request(`/api/sessions/${next.session.id}`, 'PATCH', { cli: 'claude' }, undefined, 409);
+  await request(`/api/tabs/${tab.id}/captain/stop`, 'POST', {});
+  await waitForTurn(first.turn.id, 'cancelled');
+
+  // The captain can run Claude Code, with the same tools.
+  // Another CLI has other models, so the choice made for Copilot does not follow.
+  await request(`/api/sessions/${next.session.id}`, 'PATCH', { model: 'gpt-5.4', reasoning_effort: 'minimal' });
+  const switched = await request<SessionWithAgents>(`/api/sessions/${next.session.id}`, 'PATCH', { cli: 'claude' });
+  assert.deepEqual([switched.cli, switched.model, switched.reasoning_effort], ['claude', null, null]);
+  const askedClaude = await request<{ turn: Turn }>(`/api/tabs/${tab.id}/captain/ask`, 'POST', { question: 'Who knows Postgres?' }, undefined, 202);
+  const claudeAnswer = await waitForTurn(askedClaude.turn.id, 'completed');
+  assert.equal(claudeAnswer.turn.answer, 'Alpha, says Claude.');
+  assert.deepEqual(claudeAnswer.turn.steps, ['find_sessions: postgres']);
+  const claudeArgs = (JSON.parse(fs.readFileSync(claudeLog, 'utf8').trim()) as { args: string[] }).args;
+  const toolsDir = claudeArgs[claudeArgs.indexOf('--plugin-dir') + 1];
+  const toolServer = JSON.parse(fs.readFileSync(path.join(toolsDir, '.mcp.json'), 'utf8')).mcpServers['ai-space'];
+  assert.match(toolServer.url, /\/api\/agent\/mcp$/);
   console.log('captain tests passed');
 }
 

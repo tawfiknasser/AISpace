@@ -5,6 +5,7 @@ import { X, UserPlus, UserMinus, Link, Merge, Trash2, Pencil, Plus, Users } from
 import AgentEditor from '../dialogs/AgentEditor';
 import IconButton from '../common/IconButton';
 import RightPanelFrame from './RightPanelFrame';
+import { sessionCliName } from '../../lib/sessions/sessionCli';
 import { agentsForTab } from '../../lib/projects/agentPool';
 
 interface CopilotSession {
@@ -49,6 +50,8 @@ export default function AgentPanel() {
   }, [showAgentPanel, showCopilotPicker, realtimeEpoch]);
 
   if (!showAgentPanel || !session) return null;
+
+  const cliName = sessionCliName(session.cli);
 
   const assignedIds = new Set(session.agents.map((a) => a.agent_id));
 
@@ -139,10 +142,10 @@ export default function AgentPanel() {
       widthClass="w-80"
       onClose={() => setShowAgentPanel(false)}
     >
-      {/* Copilot Session Link */}
+      {/* Linked CLI conversation */}
       <div className="px-4 py-3 border-b border-canvas-border">
         <h3 className="text-xs font-semibold text-canvas-muted uppercase tracking-wider mb-2">
-          Copilot Session
+          {cliName} Session
         </h3>
         {session.copilot_session_id ? (
           <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-emerald-900/20 border border-emerald-500/30">
@@ -152,11 +155,16 @@ export default function AgentPanel() {
             <IconButton
               onClick={handleUnlinkCopilot}
               className="p-0.5 rounded hover:bg-red-900/30 text-canvas-muted hover:text-red-400"
-              tooltip="Unlink the Copilot session"
+              tooltip={`Unlink the ${cliName} session`}
             >
               <X size={12} />
             </IconButton>
           </div>
+        ) : session.cli && session.cli !== 'copilot' ? (
+          // The list of conversations to pick from only has Copilot's.
+          <p className="text-[10px] text-canvas-muted leading-snug">
+            Links by itself when {cliName} first runs in this session.
+          </p>
         ) : (
           <>
             <IconButton
