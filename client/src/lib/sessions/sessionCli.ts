@@ -10,6 +10,8 @@ interface SessionCliInfo {
   /** The program people type in a terminal. */
   command: string;
   description: string;
+  /** Whether it can run on other connected computers. */
+  remote: boolean;
   /** Reasoning efforts its command line accepts; which ones work depends on the model. */
   reasoningEfforts: string[];
   /** Whether it can pick the model itself ("auto"). */
@@ -30,6 +32,7 @@ export const SESSION_CLI_INFO: Record<SessionCli, SessionCliInfo> = {
     name: 'Copilot',
     command: 'copilot',
     description: 'Also runs on other connected computers.',
+    remote: true,
     reasoningEfforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
     autoModel: true,
     fullAccessFlag: '--yolo',
@@ -42,6 +45,7 @@ export const SESSION_CLI_INFO: Record<SessionCli, SessionCliInfo> = {
     name: 'Claude',
     command: 'claude',
     description: 'Runs on this computer. Install it and sign in first.',
+    remote: false,
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     autoModel: false,
     fullAccessFlag: '--dangerously-skip-permissions',

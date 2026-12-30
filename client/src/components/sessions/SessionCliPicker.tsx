@@ -40,7 +40,7 @@ export default function SessionCliPicker({ session }: { session: Session }) {
             className="mt-1 w-full rounded-md border border-canvas-border bg-canvas-bg px-2 py-1.5 text-canvas-text focus:border-canvas-accent focus:outline-none disabled:opacity-50"
           >
             {SESSION_CLI_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value} disabled={option.value !== 'copilot' && !!session.machine_id}>
+              <option key={option.value} value={option.value} disabled={!option.remote && !!session.machine_id}>
                 {option.label}
               </option>
             ))}

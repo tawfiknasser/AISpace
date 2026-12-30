@@ -5,7 +5,7 @@ import { PERMISSION_OPTIONS } from '../../lib/sessions/sessionPermissions';
 import { useStore } from '../../lib/state/store';
 import { platformLabel } from '../panels/MachinesPanel';
 import type { PermissionMode, SessionCli } from '../../types';
-import { SESSION_CLI_OPTIONS, sessionCliName } from '../../lib/sessions/sessionCli';
+import { SESSION_CLI_INFO, SESSION_CLI_OPTIONS, sessionCliName } from '../../lib/sessions/sessionCli';
 import { useDefaultCli } from '../../hooks/useCli';
 import { PHONE_SHEET_BACKDROP, PHONE_SHEET_PANEL } from '../../lib/state/responsive';
 import { PromptTemplatesButton } from './PromptTemplates';
@@ -156,7 +156,7 @@ export default function CreateSessionDialog({
             </legend>
             <div className="mt-2 grid grid-cols-2 gap-2" role="radiogroup" aria-label="CLI">
               {SESSION_CLI_OPTIONS.map((option) => {
-                const unavailable = option.value === 'claude' && !!machineId;
+                const unavailable = !option.remote && !!machineId;
                 return (
                   <label
                     key={option.value}
@@ -210,7 +210,7 @@ export default function CreateSessionDialog({
                 >
                   <option value="">This computer</option>
                   {machines.map((machine) => (
-                    <option key={machine.id} value={machine.id} disabled={cli === 'claude'}>
+                    <option key={machine.id} value={machine.id} disabled={!!cli && !SESSION_CLI_INFO[cli].remote}>
                       {machine.name} · {machine.online ? 'online' : 'offline'}{machine.info.platform ? ` · ${platformLabel(machine.info.platform)}` : ''}
                     </option>
                   ))}

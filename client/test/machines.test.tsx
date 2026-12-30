@@ -122,6 +122,9 @@ check('a session that confirms sensitive actions explains why it cannot go remot
   assert.match(html, /first change its permission level/);
   const allowed = renderToStaticMarkup(<SessionMachinePicker session={{ ...asking, permission_mode: 'workspace_tools' } as Session} />);
   assert.doesNotMatch(allowed, /disabled=""/);
+  const claude = renderToStaticMarkup(<SessionMachinePicker session={{ ...asking, permission_mode: 'workspace_tools', cli: 'claude' } as Session} />);
+  assert.match(claude, /<option value="m1" disabled="">Windows box/);
+  assert.match(claude, /Claude Code sessions run on this computer only\./);
 });
 
 check('a remote session card carries a clear Remote flag and opens its terminal on the machine', () => {
