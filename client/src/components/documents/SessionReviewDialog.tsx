@@ -7,18 +7,23 @@ import { useStore } from '../../lib/state/store';
 import {
   cancelReview, createReview, downloadReview, fetchReview, fetchReviews, saveReviewRound,
   discussReviewComments, updateReviewComment,
-  reviewLocalFile, applyReviewDocument, fetchReviewModels, fetchReviewRuns, exportToDocument, documentToSession,
+  reviewLocalFile, applyReviewDocument, fetchReviewRuns, exportToDocument, documentToSession,
 } from '../../lib/api/api';
+import { useCliModels, useDefaultCli } from '../../hooks/useCli';
+import { SESSION_CLI_INFO, sessionCliName } from '../../lib/sessions/sessionCli';
 import { readUiPreference, writeUiPreference } from '../../lib/state/uiPersistence';
 import { MarkdownReview, type ComposerAnchor } from './MarkdownReview';
 import { MarkdownWidthToggle, useMarkdownWide } from './MarkdownWidth';
 import { ReviewThread, timeLabel } from './ReviewThread';
-import type { AnswerReview, ReviewComment, ReviewRound, ReviewRun, ReviewSummary } from '../../types';
+import type { AnswerReview, ReviewComment, ReviewRound, ReviewRun, ReviewSummary, SessionCli } from '../../types';
 
 const button = 'inline-flex items-center justify-center gap-1.5 rounded-md border border-canvas-border px-3 py-1.5 text-xs hover:bg-canvas-border disabled:opacity-40 disabled:cursor-not-allowed';
 const SIZE_KEY = 'ai-space.review-dialog.size';
 const ASIDE_KEY = 'ai-space.review-dialog.aside';
 const MODEL_KEY = 'ai-space.review-dialog.model';
+// Each CLI has its own models, so each remembers its own choice.
+const modelKey = (cli: SessionCli) => (cli === 'copilot' ? MODEL_KEY : `${MODEL_KEY}.${cli}`);
+const savedModel = (cli: SessionCli | null) => (cli ? readUiPreference(modelKey(cli), '', isString) : '');
 const VIEW_KEY = 'ai-space.review-dialog.view';
 type TextView = 'formatted' | 'source';
 const isTextView = (value: unknown): value is TextView => value === 'formatted' || value === 'source';
@@ -95,6 +100,8 @@ export function ReviewRunLog({ runs, selectedId, onSelect, onClose, loading }: {
   loading: boolean;
 }) {
   const run = runs.find((item) => item.id === selectedId) ?? runs[0];
+  const name = sessionCliName(run?.cli);
+  const { reviewEventLog } = SESSION_CLI_INFO[run?.cli ?? 'copilot'];
   const output = useRef<HTMLPreElement>(null);
   useEffect(() => {
     if (run?.state === 'running' && output.current) output.current.scrollTop = output.current.scrollHeight;
@@ -119,19 +126,19 @@ export function ReviewRunLog({ runs, selectedId, onSelect, onClose, loading }: {
             : `${run.state === 'failed' ? 'Failed' : 'Finished'} after ${duration(run)}`}
         </dd>
         <dt className="text-canvas-muted">Task</dt><dd>{run.action === 'comments' ? 'Reply to comments' : 'Write a revision'}</dd>
-        <dt className="text-canvas-muted">Model</dt><dd>{run.model ?? 'Default (your Copilot setting)'}</dd>
-        <dt className="text-canvas-muted">Copilot session</dt>
+        <dt className="text-canvas-muted">Model</dt><dd>{run.model ?? `Default (your ${name} setting)`}</dd>
+        <dt className="text-canvas-muted">{name} session</dt>
         <dd className="break-all">{run.copilot_session_id ? <>
           {run.copilot_session_id}
-          <button type="button" className="ml-2 text-canvas-muted hover:text-canvas-text align-middle" aria-label="Copy Copilot session ID"
+          <button type="button" className="ml-2 text-canvas-muted hover:text-canvas-text align-middle" aria-label={`Copy ${name} session ID`}
             title="Copy session ID" onClick={() => void navigator.clipboard?.writeText(run.copilot_session_id!)}><Copy size={12} /></button>
-          <span className="block text-[10px] text-canvas-muted">Full event log: ~/.copilot/session-state/{run.copilot_session_id}/events.jsonl</span>
-        </> : 'Starting...'}</dd>
+          {reviewEventLog && <span className="block text-[10px] text-canvas-muted">Full event log: {reviewEventLog(run.copilot_session_id)}</span>}
+        </> : reviewEventLog ? 'Starting...' : 'Not saved. This log is the only record of the run.'}</dd>
       </dl>
       {run.error && <p role="alert" className="text-red-300 whitespace-pre-wrap">{run.error}</p>}
       <section>
         <h4 className="font-semibold mb-1">Progress</h4>
-        <pre className="font-mono text-[11px] bg-canvas-bg border border-canvas-border rounded p-2 whitespace-pre-wrap max-h-40 overflow-auto">{run.log || 'Waiting for Copilot...'}</pre>
+        <pre className="font-mono text-[11px] bg-canvas-bg border border-canvas-border rounded p-2 whitespace-pre-wrap max-h-40 overflow-auto">{run.log || `Waiting for ${name}...`}</pre>
       </section>
       {!!run.reasoning && <details open={run.state === 'running'}>
         <summary className="cursor-pointer font-semibold">Thinking ({run.reasoning.length.toLocaleString()} characters)</summary>
@@ -144,14 +151,6 @@ export function ReviewRunLog({ runs, selectedId, onSelect, onClose, loading }: {
     </>}
   </div>;
 }
-
-let modelList: Promise<string[]> | null = null;
-const loadModels = () => {
-  modelList ??= fetchReviewModels()
-    .then((list) => { if (!list.length) modelList = null; return list; })
-    .catch(() => { modelList = null; return []; });
-  return modelList;
-};
 
 export default function SessionReviewDialog({ sessionId }: { sessionId: string }) {
   const session = useStore((state) => state.sessions.find((item) => item.id === sessionId));
@@ -172,8 +171,11 @@ export default function SessionReviewDialog({ sessionId }: { sessionId: string }
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<{ text: string; nodeId?: string; nodeKind?: 'document' | 'session' } | null>(null);
   const [canReloadReview, setCanReloadReview] = useState(false);
-  const [models, setModels] = useState<string[]>([]);
-  const [model, setModel] = useState(() => readUiPreference(MODEL_KEY, '', isString));
+  const defaultCli = useDefaultCli();
+  // The server reviews an answer with the session's CLI and a document with the default one.
+  const cli = isDocument ? defaultCli : session?.cli ?? 'copilot';
+  const models = useCliModels(cli);
+  const [model, setModel] = useState(() => savedModel(cli));
   const [showLog, setShowLog] = useState(false);
   const [textView, setTextView] = useState<TextView>(() => readUiPreference(VIEW_KEY, 'formatted', isTextView));
   const [wide, setWide] = useMarkdownWide();
@@ -220,7 +222,7 @@ export default function SessionReviewDialog({ sessionId }: { sessionId: string }
     setError(reason instanceof Error ? reason.message : String(reason));
     setCanReloadReview(canReload);
   };
-  const chooseModel = (value: string) => { setModel(value); writeUiPreference(MODEL_KEY, value || null); };
+  const chooseModel = (value: string) => { setModel(value); if (cli) writeUiPreference(modelKey(cli), value || null); };
   const chooseView = (value: TextView) => { setTextView(value); writeUiPreference(VIEW_KEY, value); };
   const keepDraft = () => !composer?.text.trim() || window.confirm('Discard this unfinished comment?');
 
@@ -234,15 +236,10 @@ export default function SessionReviewDialog({ sessionId }: { sessionId: string }
     if (!session) closePanel(null);
   }, [session, closePanel]);
 
+  useEffect(() => { setModel(savedModel(cli)); }, [cli]);
   useEffect(() => {
-    let active = true;
-    void loadModels().then((list) => {
-      if (!active) return;
-      setModels(list);
-      if (list.length && model && model !== 'auto' && !list.includes(model)) chooseModel('');
-    });
-    return () => { active = false; };
-  }, []);
+    if (models.length && model && model !== 'auto' && !models.includes(model)) chooseModel('');
+  }, [models]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -651,7 +648,7 @@ export default function SessionReviewDialog({ sessionId }: { sessionId: string }
                   <label className="block text-xs">AI model
                     <select aria-label="AI model" value={model} disabled={!editable} onChange={(event) => chooseModel(event.target.value)}
                       className="w-full mt-1 bg-canvas-bg border border-canvas-border rounded p-1">
-                      <option value="">Default (your Copilot setting)</option>
+                      <option value="">{cli ? `Default (your ${sessionCliName(cli)} setting)` : 'Default'}</option>
                       {model && !models.includes(model) && <option value={model}>{model}</option>}
                       {models.map((item) => <option key={item} value={item}>{item}</option>)}
                     </select>
@@ -664,7 +661,7 @@ export default function SessionReviewDialog({ sessionId }: { sessionId: string }
                   <button type="button" className={button}
                     disabled={!editable || !!composer || (!comments.length && !note.trim())}
                     onClick={() => save(comments, true)}><Send size={13} /> Ask for revision</button>
-                  <p className="text-[11px] text-canvas-muted">AI replies stay in each discussion. A new answer is optional. Each request may use AI credits.</p>
+                  <p className="text-[11px] text-canvas-muted">AI replies stay in each discussion. A new answer is optional. Each request {SESSION_CLI_INFO[cli ?? 'copilot'].requestCost}.</p>
                 </div>}
                 <div className="mt-5 pt-4 border-t border-canvas-border space-y-2">
                   <h3 className="text-xs font-semibold">Local Markdown feedback</h3>

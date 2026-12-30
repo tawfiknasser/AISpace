@@ -818,7 +818,7 @@ export default function SessionContextPanel() {
               </select>
             </label>
             <p className={session.permission_mode === 'full_access' ? 'text-red-300' : 'text-canvas-muted'}>
-              {permissionOption(session.permission_mode).description}
+              {permissionOption(session.permission_mode).description(session.cli ?? 'copilot')}
             </p>
             <label className={`flex items-start gap-2 rounded-md border border-canvas-border bg-canvas-bg px-2.5 py-2 ${
               externallyManaged ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'

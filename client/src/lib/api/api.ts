@@ -53,8 +53,8 @@ export async function fetchCliDefaults(): Promise<{ cli: SessionCli; claudeModel
   return checkedJson(await fetch('/api/cli-defaults', { cache: 'no-store' }));
 }
 
-export async function fetchReviewModels(): Promise<string[]> {
-  return (await checkedJson<{ models: string[] }>(await fetch('/api/review-models', { cache: 'no-store' }))).models;
+export async function fetchReviewModels(cli: SessionCli): Promise<string[]> {
+  return (await checkedJson<{ models: string[] }>(await fetch(`/api/review-models?cli=${cli}`, { cache: 'no-store' }))).models;
 }
 
 export interface NewNodeResult { session: Session; link: ContextLink | null }

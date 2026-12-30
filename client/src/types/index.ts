@@ -632,6 +632,8 @@ export interface ReviewRun {
   review_id: string;
   round_id: string;
   action: 'revision' | 'comments';
+  /** Missing on runs from before reviews could run Claude Code: those ran Copilot. */
+  cli?: SessionCli;
   model: string | null;
   copilot_session_id: string | null;
   state: 'running' | 'succeeded' | 'failed';

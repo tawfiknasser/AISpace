@@ -4,7 +4,8 @@ import CreateSessionDialog from '../src/components/dialogs/CreateSessionDialog';
 import { createSession, type CreateSessionRequest } from '../src/lib/api/api';
 import { resetLocalCapability } from '../src/lib/api/localSecurity';
 import { PERMISSION_OPTIONS } from '../src/lib/sessions/sessionPermissions';
-import type { PermissionMode } from '../src/types';
+import { loadDefaultCli } from '../src/hooks/useCli';
+import type { PermissionMode, SessionCli } from '../src/types';
 
 let failed = 0;
 let total = 0;
@@ -14,11 +15,48 @@ function check(name: string, ok: boolean) {
   console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}`);
 }
 
-const markup = renderToStaticMarkup(React.createElement(CreateSessionDialog, {
+const render = () => renderToStaticMarkup(React.createElement(CreateSessionDialog, {
   defaultName: 'Session 1',
   tabId: 'project-1',
   onClose: () => undefined,
 }));
+// Every answer also carries the local capability, which the first request asks for.
+const LOCAL_CAPABILITY = {
+  capability: 'test-capability', header: 'X-CLI-Manager-Capability',
+  realtimeProtocol: 'cli-manager.realtime.v1', realtimeCapabilityPrefix: 'cli-manager.capability.',
+};
+const useDefault = async (cli: SessionCli) => {
+  (globalThis as any).fetch = async () => new Response(JSON.stringify({ ...LOCAL_CAPABILITY, cli, claudeModel: null }), {
+    headers: { 'Content-Type': 'application/json' },
+  });
+  await loadDefaultCli();
+};
+const radio = (html: string, value: string) => html.match(new RegExp(`<input[^>]*value="${value}"[^>]*>`))?.[0] ?? '';
+const createButton = (html: string) => html.match(/<button type="submit"[^>]*>/)?.[0] ?? '';
+
+const unknown = render();
+check('no CLI is chosen or named, and nothing can be created, before the default is known',
+  !radio(unknown, 'copilot').includes('checked') && !radio(unknown, 'claude').includes('checked') &&
+  unknown.includes('The AI may pause to ask for clarification') &&
+  createButton(unknown).includes('disabled=""'));
+
+await useDefault('claude');
+const claudeMarkup = render();
+check('with Claude Code as the default the dialog opens on it, in its words',
+  radio(claudeMarkup, 'claude').includes('checked') && radio(claudeMarkup, 'assisted').includes('checked') &&
+  claudeMarkup.includes('Claude may pause to ask for clarification') &&
+  claudeMarkup.includes('Claude makes reasonable assumptions and continues') &&
+  claudeMarkup.includes('Claude asks before sensitive commands') &&
+  claudeMarkup.includes('Equivalent to --dangerously-skip-permissions') &&
+  !createButton(claudeMarkup).includes('disabled=""'));
+
+await useDefault('copilot');
+const markup = render();
+check('with Copilot as the default the dialog opens on it, in its words',
+  radio(markup, 'copilot').includes('checked') && radio(markup, 'ask').includes('checked') &&
+  markup.includes('Copilot asks before sensitive commands') &&
+  markup.includes('Equivalent to --yolo') &&
+  !createButton(markup).includes('disabled=""'));
 
 check('dialog exposes exactly two working styles',
   (markup.match(/Interactive/g) ?? []).length >= 1 &&

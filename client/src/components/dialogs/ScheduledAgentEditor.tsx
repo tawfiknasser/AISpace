@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, Orbit, Save, Sparkles, Tag, X } from 'lucide-react';
 import { useStore } from '../../lib/state/store';
-import { fetchPluginLibrary, fetchReviewModels } from '../../lib/api/api';
+import { fetchPluginLibrary } from '../../lib/api/api';
 import { PERMISSION_OPTIONS } from '../../lib/sessions/sessionPermissions';
+import { sessionCliName } from '../../lib/sessions/sessionCli';
+import { useCliModels, useDefaultCli } from '../../hooks/useCli';
 import type { PluginSource } from '../../types';
 import {
   AGENT_TEMPLATES, ALL_DAYS, CHANNEL_OPTIONS, DAY_NAMES, MAX_TAGS, MAX_TAG_LENGTH, NOTIFY_OPTIONS, UNATTENDED_PERMISSIONS, WORK_DAYS,
@@ -100,13 +102,14 @@ export default function ScheduledAgentEditor({
 }) {
   const [draft, setDraft] = useState<ScheduledAgentDraft>(initial);
   const tabs = useStore((state) => state.tabs);
-  const [models, setModels] = useState<string[]>([]);
+  // Every run starts the default CLI.
+  const cli = useDefaultCli();
+  const models = useCliModels(cli);
   const [library, setLibrary] = useState<PluginSource[]>([]);
   const interval = splitInterval(draft.schedule.intervalMinutes);
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetchReviewModels().then((list) => { if (!controller.signal.aborted) setModels(list ?? []); }).catch(() => {});
     void fetchPluginLibrary(controller.signal)
       .then((list) => { if (!controller.signal.aborted) setLibrary(Array.isArray(list) ? list : []); })
       .catch(() => {});
@@ -353,13 +356,13 @@ export default function ScheduledAgentEditor({
               })}
             </select>
             <span className="mt-1 block text-[11px] text-canvas-muted">
-              {PERMISSION_OPTIONS.find((item) => item.value === draft.permissionMode)?.description}
+              {PERMISSION_OPTIONS.find((item) => item.value === draft.permissionMode)?.description(cli)}
             </span>
           </label>
           <label className="block">
             <span className={labelClass}>Model</span>
             <select className={inputClass} value={draft.model ?? ''} onChange={(e) => update({ model: e.target.value || null })}>
-              <option value="">Copilot default</option>
+              <option value="">{cli ? `${sessionCliName(cli)} default` : 'Default'}</option>
               {draft.model && !models.includes(draft.model) && <option value={draft.model}>{draft.model}</option>}
               {models.map((model) => <option key={model} value={model}>{model}</option>)}
             </select>

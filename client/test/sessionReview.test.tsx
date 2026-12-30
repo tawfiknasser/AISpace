@@ -67,6 +67,20 @@ const empty = renderToStaticMarkup(<ReviewRunLog runs={[]} selectedId={null} onS
 assert.match(empty, /No AI runs yet/);
 console.log('PASS  the AI run log shows status, model, Copilot session, progress, thinking, and the streaming answer');
 
+const quietLog = (cli: ReviewRun['cli'], sessionId: string | null) => renderToStaticMarkup(<ReviewRunLog
+  runs={[{ ...run, cli, model: null, log: '', copilot_session_id: sessionId }]} selectedId={null} onSelect={() => {}} onClose={() => {}} loading={false} />);
+const copilotLog = quietLog(undefined, 'copilot-session-1');
+assert.match(copilotLog, /Default \(your Copilot setting\)/);
+assert.match(copilotLog, />Copilot session</);
+assert.match(copilotLog, /Full event log: ~\/\.copilot\/session-state\/copilot-session-1\/events\.jsonl/);
+assert.match(copilotLog, /Waiting for Copilot\.\.\./);
+const claudeLog = quietLog('claude', null);
+assert.match(claudeLog, /Default \(your Claude setting\)/);
+assert.match(claudeLog, /Waiting for Claude\.\.\./);
+assert.match(claudeLog, /Not saved/, 'Claude keeps no session for a review');
+assert.doesNotMatch(claudeLog, /Copilot|Starting|\.copilot/);
+console.log('PASS  the AI run log uses the name and the log path of the CLI that ran');
+
 const doc = [
   '# Plan', //1
   '', //2

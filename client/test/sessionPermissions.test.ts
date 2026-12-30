@@ -56,8 +56,9 @@ const session = (overrides: Partial<Session> = {}): Session => ({
 });
 
 check('all five permission presets are presented', PERMISSION_OPTIONS.length === 5);
-check('full access is clearly identified as yolo-equivalent',
-  permissionOption('full_access').description.includes('--yolo'));
+check('full access names the flag of the CLI that runs',
+  permissionOption('full_access').description('copilot').includes('--yolo')
+  && permissionOption('full_access').description('claude').includes('--dangerously-skip-permissions'));
 check('idle sessions never report pending launch changes',
   !hasPendingPermissionChanges(session({ permission_mode: 'full_access' })));
 check('flow status alone never masquerades as an active native permission launch',
@@ -173,8 +174,8 @@ check('mirrored Copilot App sessions are labeled and permission controls are dis
   && contextPanelSource.includes('permissionSaving || externallyManaged')
   && contextPanelSource.includes('AI Space cannot enforce permission edits'));
 check('workspace presets explain that temporary files stay protected',
-  permissionOption('workspace_tools').description.includes('temporary files')
-  && permissionOption('workspace_tools_network').description.includes('temporary files'));
+  permissionOption('workspace_tools').description('copilot').includes('temporary files')
+  && permissionOption('workspace_tools_network').description('copilot').includes('temporary files'));
 
 console.log(`\n${total - failed}/${total} permission UI checks passed`);
 process.exit(failed === 0 ? 0 : 1);

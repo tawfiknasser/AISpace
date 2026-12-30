@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Plus, Users, X } from 'lucide-react';
-import { createTeam, fetchReviewModels, type TeamInput } from '../../lib/api/api';
+import { createTeam, type TeamInput } from '../../lib/api/api';
 import { useStore } from '../../lib/state/store';
-import ModelSelect, { REASONING_EFFORTS } from '../common/ModelSelect';
+import { useCliModels, useDefaultCli } from '../../hooks/useCli';
+import { SESSION_CLI_INFO } from '../../lib/sessions/sessionCli';
+import ModelSelect from '../common/ModelSelect';
 import { MAX_INSTRUCTIONS, ROLE_PRESETS, SaveTemplateButton, TemplateSelect, type MemberDraft } from './TeamMemberForm';
 import { PHONE_SHEET_BACKDROP, PHONE_SHEET_PANEL } from '../../lib/state/responsive';
 import { PromptTemplatesButton } from './PromptTemplates';
@@ -33,11 +35,14 @@ export default function TeamDialog({ tabId, onCancel, onCreated }: Props) {
   const machines = useStore((state) => state.machines);
   const [machineId, setMachineId] = useState('');
   const runsOn = machines.find((machine) => machine.id === machineId) ?? null;
+  const defaultCli = useDefaultCli();
+  // Other machines run Copilot only.
+  const cli = runsOn ? 'copilot' : defaultCli;
+  const models = useCliModels(cli);
   const noCheck = !!runsOn && !runsOn.codespace;
   const [leadRole, setLeadRole] = useState('Team lead: splits the goal into tasks, assigns them, reviews and wraps up.');
   const [teammates, setTeammates] = useState<(MemberDraft & { model?: string })[]>(ROLE_PRESETS.slice(0, 3));
   const [leadInstructions, setLeadInstructions] = useState('');
-  const [models, setModels] = useState<string[]>([]);
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState('');
   const [leadModel, setLeadModel] = useState('');
@@ -49,11 +54,15 @@ export default function TeamDialog({ tabId, onCancel, onCreated }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let live = true;
-    fetchReviewModels().then((list) => { if (live) setModels(list ?? []); }).catch(() => {});
-    return () => { live = false; };
-  }, []);
+  const chooseMachine = (id: string) => {
+    setMachineId(id);
+    if (defaultCli === 'copilot' || !!id === !!machineId) return;
+    // The team changes its CLI, so models and effort picked for the other one no longer apply.
+    setModel('');
+    setEffort('');
+    setLeadModel('');
+    setTeammates((list) => list.map((mate) => ({ ...mate, model: '' })));
+  };
 
   const setMate = (index: number, patch: Partial<MemberDraft & { model: string }>) =>
     setTeammates((list) => list.map((mate, i) => (i === index ? { ...mate, ...patch } : mate)));
@@ -113,7 +122,7 @@ export default function TeamDialog({ tabId, onCancel, onCreated }: Props) {
             <PromptTemplatesButton value={goal} onChange={setGoal} className="mt-1" />
           </label>
           <label className={label}>Runs on
-            <select aria-label="Team runs on" value={machineId} onChange={(e) => setMachineId(e.target.value)} className={field}>
+            <select aria-label="Team runs on" value={machineId} onChange={(e) => chooseMachine(e.target.value)} className={field}>
               <option value="">This computer</option>
               {machines.map((machine) => (
                 <option key={machine.id} value={machine.id}>
@@ -137,12 +146,12 @@ export default function TeamDialog({ tabId, onCancel, onCreated }: Props) {
           </label>
           <div className="grid grid-cols-2 gap-2">
             <label className={label}>Model
-              <ModelSelect aria-label="Team model" value={model} models={models} empty="Copilot default" onChange={setModel} className={field} />
+              <ModelSelect aria-label="Team model" cli={cli} value={model} models={models} empty={cli ? `${SESSION_CLI_INFO[cli].name} default` : 'Default'} onChange={setModel} className={field} />
             </label>
             <label className={label}>Reasoning effort
               <select aria-label="Team reasoning effort" value={effort} onChange={(e) => setEffort(e.target.value)} className={field}>
                 <option value="">Model default</option>
-                {REASONING_EFFORTS.map((level) => <option key={level} value={level}>{level}</option>)}
+                {cli && SESSION_CLI_INFO[cli].reasoningEfforts.map((level) => <option key={level} value={level}>{level}</option>)}
               </select>
             </label>
             <span className="col-span-2 -mt-1 block text-[11px] text-canvas-muted">For every member. Pick a different model for one member next to its role. If a model doesn't offer the effort, it uses its own default.</span>
@@ -150,7 +159,7 @@ export default function TeamDialog({ tabId, onCancel, onCreated }: Props) {
           <label className={label}>Lead role
             <div className="flex gap-1.5">
               <input aria-label="Lead role" value={leadRole} onChange={(e) => setLeadRole(e.target.value)} className={`${box} min-w-0 flex-1`} />
-              <ModelSelect aria-label="Lead model" title="Lead model" value={leadModel} models={models} empty="Same as team" onChange={setLeadModel} className={`${box} w-40 shrink-0`} />
+              <ModelSelect aria-label="Lead model" title="Lead model" cli={cli} value={leadModel} models={models} empty="Same as team" onChange={setLeadModel} className={`${box} w-40 shrink-0`} />
             </div>
           </label>
           <details className="-mt-1 text-xs text-canvas-muted">
@@ -166,7 +175,7 @@ export default function TeamDialog({ tabId, onCancel, onCreated }: Props) {
               <div className="flex gap-1.5">
                 <input aria-label={`Teammate ${index + 1} name`} required value={mate.name} onChange={(e) => setMate(index, { name: e.target.value })} className={`${box} w-32 shrink-0`} />
                 <input aria-label={`Teammate ${index + 1} role`} required value={mate.role} onChange={(e) => setMate(index, { role: e.target.value })} className={`${box} min-w-0 flex-1`} placeholder="What this teammate does" />
-                <ModelSelect aria-label={`Teammate ${index + 1} model`} title={`${mate.name || 'Teammate'} model`} value={mate.model ?? ''} models={models}
+                <ModelSelect aria-label={`Teammate ${index + 1} model`} title={`${mate.name || 'Teammate'} model`} cli={cli} value={mate.model ?? ''} models={models}
                   empty="Same as team" onChange={(value) => setMate(index, { model: value })} className={`${box} w-40 shrink-0`} />
                 <button type="button" aria-label={`Remove teammate ${index + 1}`} disabled={teammates.length <= 1}
                   onClick={() => setTeammates((list) => list.filter((_, i) => i !== index))}

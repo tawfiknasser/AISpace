@@ -8,6 +8,16 @@ interface SessionCliInfo {
   /** The program people type in a terminal. */
   command: string;
   description: string;
+  /** Reasoning efforts its command line accepts; which ones work depends on the model. */
+  reasoningEfforts: string[];
+  /** Whether it can pick the model itself ("auto"). */
+  autoModel: boolean;
+  /** The flag that turns off every permission check. */
+  fullAccessFlag: string;
+  /** What one AI request costs: "Each request may use AI credits." */
+  requestCost: string;
+  /** The full event log of an AI review run; null when the CLI does not save those runs. */
+  reviewEventLog: ((id: string) => string) | null;
 }
 
 /** Everything the interface says about each CLI. Never write a CLI's name directly in a component. */
@@ -17,12 +27,22 @@ export const SESSION_CLI_INFO: Record<SessionCli, SessionCliInfo> = {
     name: 'Copilot',
     command: 'copilot',
     description: 'Also runs on other connected computers.',
+    reasoningEfforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+    autoModel: true,
+    fullAccessFlag: '--yolo',
+    requestCost: 'may use AI credits',
+    reviewEventLog: (id) => `~/.copilot/session-state/${id}/events.jsonl`,
   },
   claude: {
     label: 'Claude Code',
     name: 'Claude',
     command: 'claude',
     description: 'Runs on this computer. Install it and sign in first.',
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    autoModel: false,
+    fullAccessFlag: '--dangerously-skip-permissions',
+    requestCost: 'counts toward your Claude usage',
+    reviewEventLog: null,
   },
 };
 

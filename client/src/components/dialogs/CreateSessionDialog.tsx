@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Bot, Loader2, Server, ShieldCheck, Terminal, X } from 'lucide-react';
-import { createSession, fetchCliDefaults, openTerminal, sendUserMessage } from '../../lib/api/api';
+import { createSession, openTerminal, sendUserMessage } from '../../lib/api/api';
 import { PERMISSION_OPTIONS } from '../../lib/sessions/sessionPermissions';
 import { useStore } from '../../lib/state/store';
 import { platformLabel } from '../panels/MachinesPanel';
 import type { PermissionMode, SessionCli } from '../../types';
-import { SESSION_CLI_OPTIONS } from '../../lib/sessions/sessionCli';
+import { SESSION_CLI_OPTIONS, sessionCliName } from '../../lib/sessions/sessionCli';
+import { useDefaultCli } from '../../hooks/useCli';
 import { PHONE_SHEET_BACKDROP, PHONE_SHEET_PANEL } from '../../lib/state/responsive';
 import { PromptTemplatesButton } from './PromptTemplates';
 
@@ -21,12 +22,13 @@ export default function CreateSessionDialog({
   onClose,
 }: CreateSessionDialogProps) {
   const [name, setName] = useState(defaultName);
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>('ask');
+  const defaultCli = useDefaultCli();
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>(defaultCli === 'claude' ? 'assisted' : 'ask');
   const [noAskUser, setNoAskUser] = useState(false);
   const machines = useStore((state) => state.machines);
   const openMachines = useStore((state) => state.openMachines);
   const [machineId, setMachineId] = useState('');
-  const [cli, setCli] = useState<SessionCli>('copilot');
+  const [cli, setCli] = useState<SessionCli | null>(defaultCli);
   const cliTouched = useRef(false);
   const chooseCli = (value: SessionCli) => {
     setCli(value);
@@ -34,8 +36,9 @@ export default function CreateSessionDialog({
     if (value === 'claude') setPermissionMode((mode) => (mode === 'ask' ? 'assisted' : mode));
   };
   useEffect(() => {
-    fetchCliDefaults().then((defaults) => { if (!cliTouched.current) chooseCli(defaults.cli); }).catch(() => {});
-  }, []);
+    if (defaultCli && !cliTouched.current) chooseCli(defaultCli);
+  }, [defaultCli]);
+  const aiName = cli ? sessionCliName(cli) : 'The AI';
   const [firstPrompt, setFirstPrompt] = useState('');
   // Kept if the session was created but its terminal did not open, so a retry only opens the terminal.
   const [createdId, setCreatedId] = useState<string | null>(null);
@@ -53,12 +56,13 @@ export default function CreateSessionDialog({
 
   const canCreate =
     name.trim().length > 0 &&
+    cli !== null &&
     (permissionMode !== 'full_access' || fullAccessConfirmed) &&
     !creating;
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!canCreate) return;
+    if (!canCreate || !cli) return;
 
     setCreating(true);
     setError(null);
@@ -156,7 +160,7 @@ export default function CreateSessionDialog({
                 return (
                   <label
                     key={option.value}
-                    title={unavailable ? 'Claude Code runs on this computer only for now.' : undefined}
+                    title={unavailable ? `${option.label} runs on this computer only for now.` : undefined}
                     className={`rounded-lg border p-3 transition-colors ${
                       unavailable ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
                     } ${
@@ -197,6 +201,8 @@ export default function CreateSessionDialog({
                   disabled={!!createdId}
                   onChange={(event) => {
                     setMachineId(event.target.value);
+                    // Other machines run Copilot, so a default that arrives later must not change it.
+                    if (event.target.value && !cli) { cliTouched.current = true; chooseCli('copilot'); }
                     // Remote sessions run unattended, so they need a level that does not stop to ask.
                     if (event.target.value && permissionMode === 'ask') setPermissionMode('workspace_tools');
                   }}
@@ -254,12 +260,12 @@ export default function CreateSessionDialog({
                 {
                   value: false,
                   label: 'Interactive',
-                  description: 'Copilot may pause to ask for clarification.',
+                  description: `${aiName} may pause to ask for clarification.`,
                 },
                 {
                   value: true,
                   label: 'Independent',
-                  description: 'Copilot makes reasonable assumptions and continues.',
+                  description: `${aiName} makes reasonable assumptions and continues.`,
                 },
               ].map((option) => (
                 <label
@@ -332,7 +338,7 @@ export default function CreateSessionDialog({
                       )}
                     </span>
                     <span className="mt-1 block text-[10px] leading-relaxed text-canvas-muted">
-                      {unavailable ? 'Not available on another machine: it runs unattended and cannot stop to ask you.' : option.description}
+                      {unavailable ? 'Not available on another machine: it runs unattended and cannot stop to ask you.' : option.description(cli)}
                     </span>
                     {selected && (
                       <span className="mt-2 grid grid-cols-3 gap-2 text-[9px]">
