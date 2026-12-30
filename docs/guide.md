@@ -1,28 +1,30 @@
 # AI Space guide
 
-A visual control plane for Copilot CLI sessions. Each session is a box on a canvas;
-you spawn real terminals, assign agent roles, and wire context between sessions by
-drawing arrows.
+A visual control plane for GitHub Copilot CLI and Claude Code sessions. Each session
+is a box on a canvas; you spawn real terminals, assign agent roles, and wire context
+between sessions by drawing arrows. You pick the CLI per session, and one map can mix
+both; see [What works with each CLI](#what-works-with-each-cli).
 
 ## Why
 
-Running several Copilot CLI sessions at once has three problems: you cannot tell
+Running several AI CLI sessions at once has three problems: you cannot tell
 which one is waiting on you, they cannot see each other's work, and there is no
 way to say what each is allowed to do.
 
-AI Space addresses all three by reading Copilot's own data rather than wrapping or
+AI Space addresses all three by reading the CLI's own data rather than wrapping or
 replacing it:
 
-- **Which session needs me?** Status comes from the terminal tab's process list,
-  so `waiting` means Copilot is genuinely sitting at its prompt.
-- **What does this session know?** History is read from Copilot's session store,
-  and shared along the arrows and containers you draw.
+- **Which session needs me?** Status comes from the terminal tab's process list
+  (and, for Claude, its transcript), so `waiting` means the CLI is genuinely
+  sitting at its prompt.
+- **What does this session know?** History is read from Copilot's session store or
+  Claude's transcript, and shared along the arrows and containers you draw.
 - **What is it allowed to do?** Access is token-scoped per session, and sub-agent
   use is restricted by policy and audited against what actually ran.
 
 Nothing is scraped from terminal output. Agents receive their role and their
-shared context because Copilot automatically reads the instruction files AI Space
-generates for each session.
+shared context because each CLI automatically reads the instruction files AI Space
+generates for its sessions.
 
 ## Features
 
@@ -94,7 +96,7 @@ Moving, connecting and deleting things stays in 2D. The choice is remembered;
 The **System** light in the top bar checks the server every 5 seconds. Green
 means all is well. Amber means the database has a problem, a check was missed
 (Retrying), or live updates are reconnecting. Red means the server has not
-answered for about 30 seconds. It does not watch Copilot CLI or the tunnel.
+answered for about 30 seconds. It does not watch your AI CLI or the tunnel.
 
 The light also watches the computer's health (checked every 30 seconds):
 
@@ -118,8 +120,8 @@ with unsaved code changes or commits that are not pushed are marked, and
 **Select all safe** skips them. Nothing is picked by default and nothing is
 deleted until you confirm. Before deleting, the database is backed up to
 `~/.cli-manager/backups` (the newest 5 are kept). Big folders are removed in
-the background so the server stays responsive. Copilot's own history in
-`~/.copilot` is never touched.
+the background so the server stays responsive. The CLIs' own history in
+`~/.copilot` and `~/.claude` is never touched.
 
 **2D sky.** Behind the 2D map, small stars in true star colors drift slightly
 as you pan (near ones more than far ones), some twinkle, and now and then a
@@ -144,15 +146,15 @@ stay still.
 | Feature | What it is |
 |---|---|
 | Default collapsed sessions rail | The sessions panel starts as a default collapsed sessions rail so the canvas remains primary. Even collapsed, it surfaces total, running, and waiting session status so work needing attention is visible. |
-| Sessions panel filtering and grouping | The expanded Sessions Panel is a collapsible outline with search plus filters for name, status, context container, assigned agent, live Copilot attachment, and running sub-agent counts. It can group by status, context, agent, or relations between connected nodes, and clicking an entry centers the canvas. The **Universe** button (off by default, remembered) lists the sessions of every space and galaxy instead of only the current space, last used first, 25 per page. Each entry shows its galaxy and space; clicking one in another space opens that space and centers the session. |
-| Session card status, metadata, actions, and sub-agents | Session nodes are draggable boxes with session status, branch/repo metadata, worktree / repo awareness, Copilot attachment, assigned agents, allowed sub-agents, sub-agent list inside session cards, policy violation warnings, and flow state. Their action icons cover native Terminal open/focus, answer review, session agent management, session rename, session delete, session context timeline, and fork session. The GitHub Copilot App action is temporarily hidden; its integration remains available in code. |
-| New session permission dialog | New Session opens a focused dialog for the session name, interactive or independent working style, and one of five Copilot permission presets. Full computer access requires an explicit warning acknowledgement before creation. |
-| Pick the CLI per session (Claude Code) | New Session has a **CLI** choice: **GitHub Copilot CLI** (the default) or **Claude Code**. The **CLI** section of Session context changes it until the session's first conversation starts; after that it is locked (fork or create a new session to use another CLI). A Claude session opens `claude` in its terminal with `--session-id` (then `--resume` next time), the same permission level as Claude flags (`auto`, `acceptEdits`, `--allowedTools WebFetch WebSearch`, `--dangerously-skip-permissions`, `--add-dir`), its plugins as `--plugin-dir` and the primary agent as `--agent`. Its workspace gets `CLAUDE.md` (which imports `.github/copilot-instructions.md` and `AGENTS.md`), `.claude/skills/` and `.claude/agents/`; Copilot sessions do not get these files. The card shows a **Claude Code** badge and the conversation timeline reads Claude's transcript (`~/.claude/projects/*/<id>.jsonl`, or `CLAUDE_CONFIG_DIR`). Install and sign in first: `npm i -g @anthropic-ai/claude-code`, then run `claude` once. Panel chat, message wakes, Agent Flows, scheduled agents and the Captain run Claude in the background (`claude -p`); there, **Workspace access** runs under Claude's automatic review, because nobody can approve a prompt. Not yet for Claude: remote machines, answer reviews and opening in the Copilot app. To make Claude the default, put `{ "cli": "claude", "claudeModel": "claude-opus-5-6", "projectDirs": ["/path/to/project"] }` in `defaults.json` in the data folder. |
-| Per-session permission controls | Each CLI-managed session stores its next-launch Copilot permission mode separately from its working style. The presets cover confirm-sensitive-actions, experimental assisted approval, workspace tools, workspace tools plus internet, and full `--yolo` access. Workspace-restricted presets also disable automatic system-temp access. A tracked native terminal shows its active launch settings and any pending change that applies after restart; flow-only status never masquerades as an active terminal. GitHub Copilot App sessions are labeled externally managed and cannot be edited here. Forks, project copies, and templates preserve configured permissions without copying runtime identities or active launch state. |
-| Per-session Copilot plugins | The Plugins section of Session context attaches and detaches Copilot CLI plugins per session. Plugins come from a shared library of sources: a local plugin folder, or a git repo (optionally a branch) that is cloned into `~/.cli-manager/plugins` (override with `CLI_MANAGER_PLUGINS_DIR`). A marketplace repo (one with `.github/plugin/marketplace.json`) lists all of its plugins; Azure DevOps repos clone with your `az` sign-in. Attached plugins load on the next terminal launch through `--plugin-dir`; a running terminal shows a restart notice when the attached set changes. Session cards list attached plugins. Forks keep them; GitHub Copilot App sessions can't use them. |
-| Injectors | Named instructions you inject into sessions. The **Injectors** section of Session context attaches several to a session: put them in order, switch each on or off, or detach them. **New** makes one and attaches it; **Manage injector library** edits or deletes them (an edit or delete changes every place it is used). Space settings has an **Injectors** list that every session on the space gets, before its own. A session can switch a space injector off by attaching it and turning it off. They are written as an "Injected instructions" section into the session's `AGENTS.md` and `.github/copilot-instructions.md`, which Copilot reads when the session starts or wakes; later ones win when two disagree. **Send now** also sends them as a message, for a session that is already running. Session cards list the injectors a session gets. Forks, Copy project, templates and space export/import keep them; an imported injector with a taken name and different text is added as "Name (2)". Limits: 20 per session or space, 8,000 characters each; the panel warns above about 6,000 characters in total. |
+| Sessions panel filtering and grouping | The expanded Sessions Panel is a collapsible outline with search plus filters for name, status, context container, assigned agent, live conversation attachment, and running sub-agent counts. It can group by status, context, agent, or relations between connected nodes, and clicking an entry centers the canvas. The **Universe** button (off by default, remembered) lists the sessions of every space and galaxy instead of only the current space, last used first, 25 per page. Each entry shows its galaxy and space; clicking one in another space opens that space and centers the session. |
+| Session card status, metadata, actions, and sub-agents | Session nodes are draggable boxes with session status, branch/repo metadata, worktree / repo awareness, conversation attachment, assigned agents, allowed sub-agents, sub-agent list inside session cards, policy violation warnings, and flow state. Their action icons cover native Terminal open/focus, answer review, session agent management, session rename, session delete, session context timeline, and fork session. The GitHub Copilot App action is temporarily hidden; its integration remains available in code. |
+| New session permission dialog | New Session opens a focused dialog for the session name, interactive or independent working style, and one of five permission presets. Full computer access requires an explicit warning acknowledgement before creation. |
+| Pick the CLI per session | New Session has a **CLI** choice: **GitHub Copilot CLI** or **Claude Code**. The **CLI** section of Session context changes it until the session's first conversation starts; after that it is locked (fork or create a new session to use another CLI). A Claude session opens `claude` in its terminal with `--session-id` (then `--resume` next time), the same permission level as Claude flags (`auto`, `acceptEdits`, `--allowedTools WebFetch WebSearch`, `--dangerously-skip-permissions`, `--add-dir`), its plugins as `--plugin-dir` and the primary agent as `--agent`. The card shows a **Claude Code** badge and the conversation timeline reads Claude's transcript (`~/.claude/projects/*/<id>.jsonl`, or `CLAUDE_CONFIG_DIR`). Panel chat, message wakes, Agent Flows, scheduled agents and the Captain run Claude in the background (`claude -p`); there, **Workspace access** runs under Claude's automatic review, because nobody can approve a prompt. Each CLI gets its own [workspace files](#workspace-files). See [What works with each CLI](#what-works-with-each-cli) and [Default CLI](#default-cli). |
+| Per-session permission controls | Each CLI-managed session stores its next-launch permission mode separately from its working style. The presets cover confirm-sensitive-actions, experimental assisted approval, workspace tools, workspace tools plus internet, and full access (`--yolo`, or `--dangerously-skip-permissions` for Claude). Workspace-restricted presets also disable automatic system-temp access. A tracked native terminal shows its active launch settings and any pending change that applies after restart; flow-only status never masquerades as an active terminal. GitHub Copilot App sessions are labeled externally managed and cannot be edited here. Forks, project copies, and templates preserve configured permissions without copying runtime identities or active launch state. |
+| Per-session plugins | The Plugins section of Session context attaches and detaches plugins per session, for both CLIs. Plugins come from a shared library of sources: a local plugin folder, or a git repo (optionally a branch) that is cloned into `~/.cli-manager/plugins` (override with `CLI_MANAGER_PLUGINS_DIR`). A marketplace repo (one with `.github/plugin/marketplace.json`) lists all of its plugins; Azure DevOps repos clone with your `az` sign-in. Attached plugins load on the next terminal launch through `--plugin-dir`. Claude Code reads a plugin's `.claude-plugin/plugin.json`; from a plugin without that file it loads only the standard folders such as `skills/`, named after the plugin folder, and ignores custom paths in a Copilot manifest. A running terminal shows a restart notice when the attached set changes. Session cards list attached plugins. Forks keep them; GitHub Copilot App sessions can't use them. |
+| Injectors | Named instructions you inject into sessions. The **Injectors** section of Session context attaches several to a session: put them in order, switch each on or off, or detach them. **New** makes one and attaches it; **Manage injector library** edits or deletes them (an edit or delete changes every place it is used). Space settings has an **Injectors** list that every session on the space gets, before its own. A session can switch a space injector off by attaching it and turning it off. They are written as an "Injected instructions" section into the session's `AGENTS.md` (and `.github/copilot-instructions.md` for Copilot), which the CLI reads when the session starts or wakes; later ones win when two disagree. **Send now** also sends them as a message, for a session that is already running. Session cards list the injectors a session gets. Forks, Copy project, templates and space export/import keep them; an imported injector with a taken name and different text is added as "Name (2)". Limits: 20 per session or space, 8,000 characters each; the panel warns above about 6,000 characters in total. |
 | Document folders | Folders for Markdown documents, so a session that writes many of them does not fill the map. Make one with **Folder** in the map toolbar, then drag documents onto it, or right-click a document and pick a folder or **New folder**. Right-click a session and choose **Put its documents in a folder** to gather all the documents it is linked to into a folder beside it; its new documents then land there too (switch this off on the folder card). Click a document in the folder to open it, use the arrow to take it out, or remove the folder to put all of them back on the map. Folders only change the 2D map: relationships, sharing and access stay exactly the same, and their lines are drawn to the folder. The 3D view still shows every document. Copy project, templates and space export/import keep folders. |
-| Answer reviews | The speech-bubble icon on a session card opens a separate discussion of its latest recorded AI answer. Click line numbers to add comments, then **Ask AI to reply**: each comment gets its own AI response. Your messages and AI messages have different colors and avatars, and AI replies show the model that wrote them. Reply in the thread to keep discussing, or resolve/reopen individual points. The answer stays unchanged unless you separately choose **Ask for revision**; earlier revisions remain read-only. Drafts, replies, and revision history are saved in the app database, and **Markdown** exports the whole discussion. Choose the **AI model** per request (the list comes from the installed Copilot CLI); runs use tools disabled, without resuming or interrupting the original session. **AI log** shows each run's progress, Copilot session ID, thinking, and the answer as it streams, and the card shows a spinner while AI works. The AI sees the captured request and answer, your feedback, the project brief, the context this node's incoming relationships permit, and the names of nodes it shares with (boundaries apply). Old, closed sessions can be reviewed too; if the last turn was cancelled, the previous complete answer is used and labeled. **To new document** copies the shown revision (or, before any review, **Latest answer to document**) into a new document node connected from the session. The window can be resized from its edges or corner, moved by its header, and maximized; its size is remembered. **Wide** (on by default, remembered) lets the formatted Markdown fill the whole reading pane; turn it off for a narrow reading column. The document editor's **Preview** has the same **Wide** button and widens the window with it. |
+| Answer reviews | The speech-bubble icon on a session card opens a separate discussion of its latest recorded AI answer. Click line numbers to add comments, then **Ask AI to reply**: each comment gets its own AI response. Your messages and AI messages have different colors and avatars, and AI replies show the model that wrote them. Reply in the thread to keep discussing, or resolve/reopen individual points. The answer stays unchanged unless you separately choose **Ask for revision**; earlier revisions remain read-only. Drafts, replies, and revision history are saved in the app database, and **Markdown** exports the whole discussion. Choose the **AI model** per request (the list is that of the session's CLI); runs use tools disabled, without resuming or interrupting the original session. **AI log** shows each run's progress, Copilot session ID (Claude review runs are not saved, so they have none), thinking, and the answer as it streams, and the card shows a spinner while AI works. The AI sees the captured request and answer, your feedback, the project brief, the context this node's incoming relationships permit, and the names of nodes it shares with (boundaries apply). Old, closed sessions can be reviewed too; if the last turn was cancelled, the previous complete answer is used and labeled. **To new document** copies the shown revision (or, before any review, **Latest answer to document**) into a new document node connected from the session. The window can be resized from its edges or corner, moved by its header, and maximized; its size is remembered. **Wide** (on by default, remembered) lets the formatted Markdown fill the whole reading pane; turn it off for a narrow reading column. The document editor's **Preview** has the same **Wide** button and widens the window with it. |
 | Markdown design documents | **Add MD** beside New Session creates a document box or imports a `.md` / `.markdown` file up to 64 KB. It has a document icon rather than a runtime status, plus edit, review, and delete actions. Import creates a managed copy and never changes the original file. Draw **session -> document** arrows to give its review permitted session context; draw **document -> session** arrows to share the design with a session. History shares the full Markdown, Summary/Custom shares a bounded preview, and boundary rules still apply. Document reviews support line discussions and a general **Ask AI to review document** action; the document card shows "AI is reviewing" while it runs. AI revisions stay separate until **Use revision as document**, which refuses to overwrite a newer human edit. **New session** (on the card, editor, or review) creates a session node beside the document with a History relationship, so it receives the full Markdown. Session AIs can create and update document nodes themselves through the agent API. Project copies and templates preserve documents and their relationships with fresh identities. |
 | Documents that follow a repository file | In the document editor, **Follow a file in a repository** links a `.md` file by its full path (**Choose...** opens a file picker on macOS). *Working copy* mode updates the document within seconds whenever the file on disk changes, including after `git pull` or a branch switch. *Remote branch* mode fetches the upstream branch (or a named one such as `origin/main`) every five minutes and reads the file from it with `git show`, so it tracks the latest pushed spec without touching your checkout; Azure DevOps remotes fall back to an `az` token when Git has no stored credential. A followed document is read-only here (rename still works): edit the file itself, or **Stop following** to edit in AI Space. Reviews keep the text they captured and flag when the document has changed. |
 | Editable local Markdown | The document editor can open a managed `document.md`; save it in your editor and choose **Reload from file**. Review's **Open in editor** links a structured `review.md` for comments, follow-ups, resolved/open states, and general feedback. Edit only marked blocks: reference text and existing discussion history are protected. **Reload from file** imports changes; saving a file never starts AI. New AI replies are written back if the local file is unchanged. Simultaneous app/file edits raise a conflict instead of overwriting either side; explicit replacement keeps a backup beside the file. The Markdown download remains an independent, export-only snapshot. |
@@ -186,11 +188,11 @@ stay still.
 
 | Feature | What it is |
 |---|---|
-| Session context overview | The session context panel is the coordinated right-panel view for a selected session's identity, project, status, branch, worktree/repo metadata, agents, saved and active permission settings, container, linked Copilot work, and incoming context. Right-panel collapse/expand lets the frame open from nodes and collapse or close without changing graph state. |
+| Session context overview | The session context panel is the coordinated right-panel view for a selected session's identity, project, status, branch, worktree/repo metadata, agents, saved and active permission settings, container, linked conversation, and incoming context. Right-panel collapse/expand lets the frame open from nodes and collapse or close without changing graph state. |
 | Session token usage | The **Usage** section of the session panel shows how many tokens the session's Copilot run has used: the total, split into new input, cache read, cache write and output, plus model calls, premium requests, AI credits and a per-model list. It reads Copilot's own `usage_record` and `usage_checkpoint` events from `~/.copilot/session-state/<id>/events.jsonl` (sub-agents included), reads only what was appended since the last look, and refreshes every 30 seconds. Most tokens are cache reads, because each call re-reads the conversation at a lower price. |
 | Container shared memory panel | The memory panel is the editable shared scratchpad scoped to a session's own container. Context containers use it alongside implicit context sharing; boundary containers can use it only inside the isolated group and it does not grant outside history access. |
 | Nested sub-agent graph | The sub-agent graph shows discovered nested sub-agents, parent/child ancestry, outcomes, lineage warnings, and sub-agent policy violations in the right panel. It complements the sub-agent list inside session cards and only shows relationships present in Copilot's event data rather than inventing missing ancestry. |
-| Conversation timeline blocks and live messages | The context timeline has three tabs. **Blocks** groups saved Copilot turns into logical blocks (instead of a raw transcript) that you can expand or fork from. **Live** shows messages recorded live, newest at the top, while the saved store catches up; once saved they move to Blocks. **Activity** is the event activity view. |
+| Conversation timeline blocks and live messages | The context timeline has three tabs. **Blocks** groups saved turns into logical blocks (instead of a raw transcript) that you can expand or fork from. **Live** shows messages recorded live, newest at the top, while the saved store catches up; once saved they move to Blocks. **Activity** is the event activity view. |
 | Expanded context block and fork from here | Expanded conversation blocks reveal goals, decisions, outcomes, underlying messages, direction of latest context, and fork from timeline block. Forking from a block creates an independent session whose inherited history stops at that point while preserving other relationships where allowed. |
 | Activity timeline newest-first events | The activity view is a newest-first live event log for status, link changes, turn progress, process/sub-agent lifecycle, and tool events. Session activity panel from the right panel uses the same data and keeps bounded, sanitized snapshots so refreshes do not erase what you are inspecting. |
 | Activity execution details | Execution details expand activity events into commands, arguments, purpose, output/error excerpts, exit information, identifiers, correlations, timestamps, and durations. Redaction, truncation, and unavailable-data notices are explicit rather than silently inventing missing information. |
@@ -201,7 +203,7 @@ stay still.
 
 | Feature | What it is |
 |---|---|
-| Session manager agents and Copilot binding | The Session Manager handles Copilot session binding: a session's terminal starts Copilot under a conversation id that AI Space links first (`--session-id`, then `--resume` once Copilot saved it), so another conversation in the same folder, such as a flow run's, can't take its place; a session that still has no link is bound by workspace cwd. Session-manager override of Copilot binding can choose a validated Copilot session manually. It also changes primary/sub roles, assigns project agents, and launches with the selected agent slug. |
+| Session manager agents and conversation binding | The Session Manager handles conversation binding: a Copilot session's terminal starts Copilot under a conversation id that AI Space links first (`--session-id`, then `--resume` once Copilot saved it), so another conversation in the same folder, such as a flow run's, can't take its place; a session that still has no link is bound by workspace cwd. For a Copilot session you can also choose a validated Copilot conversation by hand; a Claude session always uses the conversation AI Space started for it. It also changes primary/sub roles, assigns project agents, and launches with the selected agent slug. |
 | Create, edit, merge, and delete agents | The agent editor supports create custom agent, edit agent, merge agents, and delete custom/merged agent while protecting built-in roles from deletion. Merged agents flatten source personas into one assignable role, and session-specific assigned agents update generated instructions. |
 
 ### Notifications / realtime / sync
@@ -223,11 +225,11 @@ stay still.
 
 ### Feature implementation notes
 
-- **Native terminal and live status:** Terminal buttons open or focus macOS Terminal.app for the session workspace. AI Space classifies status from the terminal tab's process list every 3 seconds; Terminal's own busy flag is ignored because Copilot stays foregrounded even when it is waiting.
+- **Native terminal and live status:** Terminal buttons open or focus macOS Terminal.app for the session workspace. AI Space classifies status from the terminal tab's process list every 3 seconds; Terminal's own busy flag is ignored because the CLI stays foregrounded even when it is waiting. For Claude, its transcript tells whether a turn is running.
 - **Terminals after a macOS log out or WindowServer restart:** a server that keeps running across that is cut off from the new login session and can no longer reach Terminal. AI Space therefore installs a small per-user LaunchAgent, `com.aispace.gui-helper` (`~/Library/LaunchAgents`, files in `~/Library/Application Support/AI Space`). macOS starts it in every login session, and the server runs AppleScript through it, over a socket only your account can use, whenever a direct run fails that way. Set `CLI_MANAGER_GUI_HELPER=0` to skip installing it.
 - **Context timeline limits and privacy:** Blocks, Live messages and Activity events are read from Copilot's saved store and live logs, including already-open log/WAL files. The live preview is bounded to the latest 2 MiB/100 messages, activity snapshots to the latest 400 events, fields to 8,000 characters, message excerpts to 2,000, and serialized execution details to 256 KiB; raw event JSON, binary payloads, and reasoning are not exposed.
 - **Sub-agent provenance:** Sub-agents come from Copilot event logs, where task starts are matched to completions and liveness is checked from the event-log lock process. Missing or unproven ancestry is shown as a warning or dashed relationship instead of inferred as fact.
-- **Generated instructions:** Workspaces are regenerated whenever agents, links, session names, project global context, skills, repositories, containers, or allowed sub-agent policy changes, so Copilot reads current AI Space instructions without terminal scraping.
+- **Generated instructions:** Workspaces are regenerated whenever agents, links, session names, project global context, skills, repositories, containers, or allowed sub-agent policy changes, so the CLI reads current AI Space instructions without terminal scraping.
 - **Security-related capabilities without dedicated screenshots:** Local security capability, session tokens / agent-scoped API, Copilot canvas plugin access, worktree / repo awareness, Copilot session binding, binding override, and project/flow/template compatibility and migration are represented in the rows whose UI exposes or depends on them; the detailed contracts remain in the Compatibility, GitHub Copilot App canvas, How context sharing works, and Security model sections.
 
 ### Real-time consistency
@@ -307,12 +309,12 @@ Intake -> Orchestrator -> Coder 1 --\
                                 reject
 ```
 
-The user explicitly starts a run. AI Space then invokes Copilot non-interactively
+The user explicitly starts a run. AI Space then invokes the session's CLI non-interactively
 inside each node's existing workspace, using its assigned primary agent and
 generated project instructions. Every node uses that session's configured
 permission policy: workspace-scoped modes keep system-temp and outside-workspace
 access restricted, URL and independent-working settings are preserved, assisted
-approval keeps its safety judge, and interactive approval is rejected with an
+approval keeps its safety judge (Claude: its automatic review), and interactive approval is rejected with an
 actionable error because it cannot run faithfully under unattended `-p`.
 Externally managed Copilot App sessions are also rejected because AI Space
 cannot enforce their settings. Pausing stops new nodes from being scheduled but
@@ -334,7 +336,7 @@ aispace                                           # starts AI Space and opens yo
 - Running `aispace` again while it runs just opens the browser.
 - The installed command keeps all its data in `~/.aispace` (set `CLI_MANAGER_DATA_DIR`
   to use another folder). It never touches `~/.cli-manager`, which a source checkout uses.
-- Needs Node.js 20 or newer, and the `copilot` CLI on your `PATH` to run sessions.
+- Needs Node.js 20 or newer, and the `copilot` or `claude` CLI on your `PATH` to run sessions.
 - `npm run test:package` installs the package into a temporary folder and checks it end to end.
 
 ## Quick Start (from source)
@@ -349,8 +351,50 @@ cd .. && npm run dev
 - **Frontend**: http://localhost:5173
 - **Backend API**: http://localhost:3001
 
-Requires the `copilot` CLI on your `PATH`. Native terminal launch supports
-Terminal.app on macOS and Windows Terminal on Windows.
+Requires the `copilot` or `claude` CLI on your `PATH`, installed and signed in
+(for Claude Code: `npm i -g @anthropic-ai/claude-code`, then run `claude` once).
+Native terminal launch supports Terminal.app on macOS and Windows Terminal on
+Windows.
+
+## What works with each CLI
+
+Everything not listed here works the same with both.
+
+| | GitHub Copilot CLI | Claude Code |
+|---|---|---|
+| Terminal, panel chat, context links, forks | Yes | Yes |
+| Background runs (messages, group chats, teams, flows, scheduled agents, Captain) | Yes | Yes |
+| Permission presets | Yes | Yes; in the background **Workspace access** runs under Claude's automatic review |
+| Plugins | Yes | Yes; a plugin without `.claude-plugin/plugin.json` loads only its standard folders |
+| Function nodes as MCP tools | Yes | Yes |
+| Answer and document reviews | Yes | Yes; an answer review uses the session's CLI, a document review the default CLI |
+| Activity view and sub-agents | Yes | Not yet; the conversation timeline and live messages work |
+| Token usage | Yes, with premium requests and AI credits | Not yet |
+| Typing into an open macOS terminal (panel chat, message reminder) | Yes | No; type in the terminal, or close it to chat from the panel |
+| Remote machines and codespaces | Yes | No; Claude sessions run on this computer |
+| GitHub Copilot app and canvas | Yes | No |
+| Agents, skills and instructions found in a linked repository | `.github/`, `AGENTS.md`, README | The same files; a repository's `CLAUDE.md` and `.claude/` are not read by the scan |
+
+### Default CLI
+
+New sessions use GitHub Copilot CLI unless you choose otherwise.
+
+`defaults.json` in the data folder (`~/.aispace` for the installed command) is
+optional and sets the defaults for new sessions:
+
+```json
+{
+  "cli": "claude",
+  "claudeModel": "claude-opus-5-6",
+  "projectDirs": ["/path/to/project"]
+}
+```
+
+- `cli`: `copilot` or `claude`.
+- `claudeModel`: the model for Claude sessions that did not pick a Claude model
+  themselves. Leave it out to use Claude Code's own default.
+- `projectDirs`: folders, as absolute paths, that every new Claude session may
+  work in besides its own workspace.
 
 ## Compatibility
 
@@ -372,8 +416,8 @@ workspaces, scripts, and plugin installations continue to work:
   `X-CLI-Manager-Token`. API routes, DB tables, and cookie names are unchanged. The bundled UI and plugin bootstrap `X-CLI-Manager-Capability`
   automatically for the local control-plane API.
 - **Installation:** the Copilot plugin is `ai-space@ai-space-marketplace`
-  (see below). Keep using the same `npm run dev`, `npm start`, and `copilot`
-  commands.
+  (see below). Keep using the same `npm run dev`, `npm start`, `copilot` and
+  `claude` commands.
 - **Product identity is renamed:** user-facing surfaces say **AI Space**, and
   private package slugs are `ai-space`, `ai-space-client`, and
   `ai-space-server`.
@@ -400,18 +444,20 @@ settings.
 
 ## How context sharing works
 
-Context is **not** scraped from the terminal. AI Space reads Copilot's own session
-store at `~/.copilot/session-store.db` (read-only).
+Context is **not** scraped from the terminal. AI Space reads the CLI's own
+history, read-only: Copilot's session store at `~/.copilot/session-store.db`, or
+Claude's transcripts in `~/.claude/projects/`.
 
-1. Link a canvas session to a real Copilot session. Opening a terminal does this
-   automatically by matching Copilot's recorded cwd against the session's own
-   workspace directory; the Session Manager panel can override it. Unknown ids
-   are rejected, so a typo can never masquerade as an empty session.
+1. Link a canvas session to a real conversation. Opening a terminal does this
+   automatically. For Copilot, AI Space can also match the recorded cwd against
+   the session's own workspace directory, and the Session Manager panel can
+   override it. Unknown ids are rejected, so a typo can never masquerade as an
+   empty session.
 2. Draw an arrow from A to B and pick a link type.
-3. Opening B's terminal generates `~/.cli-manager/workspaces/<id>/` containing
-   `AGENTS.md`, `.github/copilot-instructions.md`, and `.github/agents/<slug>.agent.md`.
-   Copilot reads these automatically, which is how the agent role, the tab's
-   global context, and the context-sharing instructions reach the session.
+3. Opening B's terminal generates `~/.cli-manager/workspaces/<id>/` with the
+   [workspace files](#workspace-files) for its CLI. The CLI reads these
+   automatically, which is how the agent role, the tab's global context, and the
+   context-sharing instructions reach the session.
 4. B's agent fetches its context with its own token:
 
 ```bash
@@ -420,6 +466,20 @@ curl -s -H "X-CLI-Manager-Token: <token>" http://localhost:3001/api/agent/contex
 
 Workspace files are regenerated whenever agents, links, or the session name change —
 including before the terminal has ever been opened.
+
+### Workspace files
+
+Each CLI gets the files it reads on its own, and only those:
+
+| | GitHub Copilot CLI | Claude Code |
+|---|---|---|
+| Instructions | `AGENTS.md` and `.github/copilot-instructions.md` | `AGENTS.md`, imported by `CLAUDE.md` |
+| Agents | `.github/agents/<slug>.agent.md` | `.claude/agents/<slug>.md` |
+| Skills | `.github/skills/<slug>/SKILL.md` | `.claude/skills/<slug>/SKILL.md` |
+| Message listener and function plugin | `.github/ai-space/` | `.github/ai-space/` |
+
+Changing a session's CLI removes the other layout. Files AI Space did not write
+stay, and so does your own text in a Claude session's `CLAUDE.md`.
 
 ### AI Space cognition
 
@@ -472,7 +532,7 @@ New forks, workers, agent documents and added teammates go on the nearest free
 spot beside their creator, so they never cover another card. A fork stays inside
 its creator's container (the container grows when it is full); other new nodes
 stay inside the creator's boundary, or outside every container.
-There is no separate spending approval. The existing headless Copilot flow
+There is no separate spending approval. The existing headless flow
 engine provides execution, live state, bounded output/logs, and restart recovery.
 Run IDs and results are token-scoped to the creating session and remain subject
 to current project and isolation boundaries. `start_session` supports an optional
@@ -486,7 +546,7 @@ A visible node or a context arrow alone is not a running worker.
 ### Chat in the session panel
 
 Click a session to open its panel. It opens on **Chat**, which shows the
-session's own Copilot conversation (from its event log, newest 80 messages)
+session's own conversation (from the CLI's own log, newest 80 messages)
 and lets you talk to it without opening a terminal. You can send it
 prompts:
 
@@ -494,12 +554,12 @@ prompts:
   session's own conversation, with its model, plugins, agent and permission
   mode. The card shows it as running, and **Stop** ends the turn. Messages
   from other sessions wait until the turn finishes.
-- **Open in a macOS Terminal window:** the prompt is typed into Copilot's input
+- **Open in a macOS Terminal window (Copilot):** the prompt is typed into Copilot's input
   there and sent, and the reply appears in the panel. Line breaks become
   spaces. If Copilot is busy or has a draft or question open, AI Space does not
   type and tells you why.
-- **Can't send:** Claude sessions open in a terminal, Copilot app-managed sessions, sessions open
-  in another window or on another machine, and sessions that use "Confirm
+- **Can't send:** Claude sessions open in a terminal, Copilot app-managed
+  sessions, sessions open in another window or on another machine, and sessions that use "Confirm
   sensitive actions" (nobody can approve actions in the background). The panel
   says why; Send stays off.
 
@@ -509,7 +569,7 @@ notices you can expand.
 The rest of the panel is split into three more tabs:
 
 - **Overview:** a one-line status, assignment (status, branch, agents),
-  Copilot work, usage and sub-agent activity.
+  linked conversation, usage and sub-agent activity.
 - **Context:** the project brief and instruction files, the container, and
   context inherited from other nodes.
 - **Setup:** permissions, CLI, machine, plugins, injectors and skills.
@@ -529,19 +589,20 @@ other (the line shows ⇄). Connections can be paused or removed.
 Each session has an inbox. Delivery follows the receiver's state:
 
 - **Idle and closed:** AI Space wakes it in the background, resuming its own
-  Copilot conversation with every waiting message. It works, replies if needed,
+  conversation with every waiting message. It works, replies if needed,
   and returns to idle. The card shows it as running meanwhile.
 - **Busy:** messages wait until it finishes.
 - **Open in a terminal, Copilot app-managed, or "Confirm sensitive actions":**
   it is never interrupted in the background; messages wait until it reads its
   inbox.
 - **Open in a terminal with a listener:** when AI Space opens the terminal of a
-  session that can receive messages, it asks Copilot to start a small
+  session that can receive messages, it asks the CLI to start a small
   background listener (`.github/ai-space/listen.sh`, or `listen.ps1` on
   Windows, in the session folder). The listener waits on
-  `/api/agent/messages/wait`. When a message arrives it exits, Copilot wakes
+  `/api/agent/messages/wait`. When a message arrives it exits, the CLI wakes
   up in the same terminal, reads its inbox, answers, and starts the listener
-  again. It costs nothing while waiting. Background runs never start it (they
+  again. It costs nothing while waiting. Claude Code stops a background command
+  after a time limit, so there the session starts its listener again. Background runs never start it (they
   would never end): AI Space sets `AI_SPACE_BACKGROUND=1` for them and the
   server refuses too. An ear on the envelope badge shows a listening session,
   and its listener does not count as "running". A session
@@ -558,7 +619,7 @@ Each session has an inbox. Delivery follows the receiver's state:
   one reminder, with at most one reminder per session per minute. This works
   only for local Copilot sessions in macOS Terminal; other setups wait until
   you tell the session to read its inbox.
-- **Automatic safety review in a terminal:** Copilot CLI 1.0.122+ refuses
+- **Automatic safety review in a terminal (Copilot):** Copilot CLI 1.0.122+ refuses
   `--assisted-approval` in an interactive terminal, so AI Space opens such a
   session with `/permissions assisted` instead. Copilot saves that mode in the
   conversation; when the conversation is already in it, the terminal opens
@@ -668,7 +729,7 @@ working teammates). The lead sees it on the board and can give it tasks.
   stop; it agrees or says why not. **Stop** stops it at once and puts its
   tasks back on the board. **Clean up team** stops everyone and saves a summary.
 - **Model.** Pick a model and reasoning effort for the team, or a different
-  model for one member. Leave them empty to use Copilot's default (your
+  model for one member. Leave them empty to use the CLI's default (your
   settings, or your organization's). Change any member's model or effort later
   in the team panel; `auto` lets Copilot pick. Copilot remembers a session's
   last model, so clearing the model there doesn't switch it back — pick `auto`
@@ -775,7 +836,7 @@ it, like a tool.
 - **Session → function** lets the session call it. Only you edit the code.
 - Agents call it as an MCP tool `fn_<name>`: while a session has a function,
   its launches load a small generated plugin
-  (`.github/ai-space/mcp-plugin` in its workspace) that points Copilot at
+  (`.github/ai-space/mcp-plugin` in its workspace) that points the CLI at
   `/api/agent/mcp`. Functions linked later are reachable through the
   `list_functions` and `call_function` tools, or `/api/agent/functions`.
 - Limits: 2 seconds per call, 128 MB memory, 256 KB output, 100 KB input.
@@ -847,6 +908,10 @@ work that needs Windows, or an always-on machine for long jobs. Open
    conversation. On a machine with no desktop (or a runner started with
    `AI_SPACE_RUNNER_TERMINAL=none`) no window can open, so the first prompt
    is sent as a message instead.
+
+Only Copilot CLI sessions can run on another machine or in a codespace. A Claude
+Code session stays on this computer: the dialog does not offer it a machine, and
+the server refuses to move it.
 
 From then on, flows, worker runs started by other sessions, and message
 wake-ups start that session's Copilot on the remote machine, in
@@ -996,7 +1061,7 @@ The Flight release check template and new release agents turn this on.
 Every finished run of a scheduled agent has a **Keep going** box:
 
 - **Ask to continue**: write what the agent should do next and press **Send**
-  (⌘/Ctrl + Enter). The agent picks up the same Copilot conversation, in the same
+  (⌘/Ctrl + Enter). The agent picks up the same conversation, in the same
   folder, in the background. The answer shows up as a new run in History, marked
   *follow-up*, with your request above the report. Notifications follow the
   agent's own settings.
@@ -1008,7 +1073,7 @@ Every finished run of a scheduled agent has a **Keep going** box:
 Only one thing works in a conversation at a time: while a run or follow-up is
 working you cannot open its session's terminal, and messages for that session
 wait until the run finishes. While the session's terminal is open (or another
-Copilot window uses the conversation), **Send** asks you to continue there instead.
+window uses the conversation), **Send** asks you to continue there instead.
 
 ### To-do list
 
@@ -1020,7 +1085,7 @@ turns amber above 5 and red above 10. Each to-do has a time
 
 - **Just remind me**: you get a notification (in AI Space and on the Mac).
 - **Start a session with a prompt**: a new session is created in the project you
-  chose (and on the computer you chose), and its terminal opens with Copilot
+  chose (and on the computer you chose), and its terminal opens with the AI
   already working on your prompt. Good for "tomorrow morning, review yesterday's PRs".
 - **Follow up in a session**: the session's terminal opens with your prompt. If
   that session is busy or its terminal is already open, the prompt is sent to it
@@ -1170,7 +1235,7 @@ Anything else returns `403`. Two limits are deliberate and worth stating plainly
   capability protects against network and browser-origin callers, but a hostile
   process running as the same OS user can bootstrap through loopback.
 - **Sub-agent allowlists are policy plus audit, not prevention.** AI Space cannot
-  intercept Copilot's tool calls, so it states the policy in the session's
+  intercept a CLI's tool calls, so it states the policy in the session's
   instructions and reports anything outside it that actually ran. Anything
   claiming to *block* a sub-agent would be theatre.
 
@@ -1222,13 +1287,13 @@ configured `CLI_MANAGER_CAPABILITY_TOKEN`.
 | `PUT /api/tabs/:id/repos` | Link repositories to the tab |
 | `PATCH /api/sessions/:id/tab` | Move a session to another tab |
 | `PATCH /api/containers/:id/tab` | Move a container and its members |
-| `POST /api/sessions` | Create a session; `cli` is `copilot` (default) or `claude` |
+| `POST /api/sessions` | Create a session; `cli` is `copilot` or `claude`, and the [default CLI](#default-cli) when left out |
 | `PATCH /api/sessions/:id` | Rename / move / set status, next-launch permissions, `machine_id` (where it runs), or `cli` (only before the first conversation) |
 | `DELETE /api/sessions/:id` | Delete a session and its workspace |
 | `POST /api/sessions/:id/open-terminal` | Open or focus the native terminal |
-| `PATCH /api/sessions/:id/copilot-link` | Bind to a Copilot session (validated) |
+| `PATCH /api/sessions/:id/copilot-link` | Bind a Copilot CLI session to a Copilot conversation (validated) |
 | `GET /api/sessions/:id/context-blocks` | Grouped conversation turns and block-boundary fork indices |
-| `GET /api/sessions/:id/usage` | Tokens, model calls, premium requests and AI credits the session's Copilot run has used (sub-agents included) |
+| `GET /api/sessions/:id/usage` | Tokens, model calls, premium requests and AI credits the session has used (sub-agents included) |
 | `GET /api/sessions/:id/activity` | Bounded recorded activity for the selected session; local UI only, never agent-token access |
 | `GET /api/sessions/:id/linked-context` | Resolved incoming context |
 | `GET /api/sessions/:id/subagents` | Sub-agent summary with scoped identities, parent relationships, and discovery warnings |
@@ -1416,7 +1481,7 @@ deleted, connected, or assigned to containers as independent sessions. Dashed
 amber links and placeholder nodes mark unverified ancestry rather than inventing
 context-sharing relationships. The detailed graph remains in the context panel.
 
-Copilot writes an append-only `events.jsonl` per session under
+For Copilot sessions: Copilot writes an append-only `events.jsonl` per session under
 `~/.copilot/session-state/<id>/`. A sub-agent appears there as a `task` tool
 call: `tool.execution_start` carries its name, `agent_type` and mode, and the
 matching `tool.execution_complete` carries the outcome. A start with no matching
@@ -1458,9 +1523,9 @@ runtime can have no code-side entry.
 ## Usage
 
 1. Click **"+ New Session"** to create a session box
-2. Click the **agents icon** to assign an agent and link a Copilot session
+2. Click the **agents icon** to assign an agent and check the linked conversation
 3. Tick two or more agents and press **Merge** to build a composite role
-4. Click the **terminal icon** to open the native terminal with Copilot
+4. Click the **terminal icon** to open the native terminal with the session's CLI
 5. Pick a link type in **Connect as**, then **drag between box handles**.
    Re-connecting the same pair replaces the existing link rather than stacking a
    second one on top of it.

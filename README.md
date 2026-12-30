@@ -108,7 +108,7 @@ The plugin shows the graph inside GitHub Copilot. See [copilot-plugin/README.md]
 | | |
 |---|---|
 | **Runtime** | Node.js 20 or newer |
-| **AI CLI** | At least one on your `PATH`, picked per session:<br>• [GitHub Copilot CLI](https://github.com/github/copilot-cli) (`copilot`): supports everything<br>• [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`): runs in a terminal on this computer. Background runs (agent flows, scheduled agents, workers, auto-replies to messages) and remote machines need Copilot CLI for now. |
+| **AI CLI** | At least one on your `PATH`, installed and signed in. You pick it per session:<br>• [GitHub Copilot CLI](https://github.com/github/copilot-cli) (`copilot`)<br>• [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`)<br>[What works with each CLI](docs/guide.md#what-works-with-each-cli) lists the few differences. |
 | **Terminal** | macOS (Terminal.app) or Windows (Windows Terminal) to open session terminals |
 
 ## Features
@@ -118,13 +118,13 @@ The plugin shows the graph inside GitHub Copilot. See [copilot-plugin/README.md]
 | 🔗 | **Context links** | Share a summary, the full history, or a worktree between sessions. Add your own semantic relationship with a name and instructions, or block sharing with a boundary. |
 | 📦 | **Containers** | Group sessions to share context, skills, agents or memory. |
 | 🌿 | **Forks and timeline** | Fork a session from any point in its conversation, and replay how the space grew. |
-| 🤖 | **Agents and plugins** | Give a session a role, agents and Copilot plugins. |
+| 🤖 | **Agents and plugins** | Give a session a role, agents, skills and plugins, with Copilot CLI or Claude Code. |
 | 💬 | **Teamwork** | Messages between sessions, group chats, and agent teams with a lead and teammates. |
 | ⚡ | **Automation** | Agent flows, scheduled agents, queues, triggers and hooks (webhooks, file changes, new GitHub PRs, command output). |
 | 📝 | **Documents** | Markdown nodes on the graph that people and agents can edit and review line by line. |
 | 🔌 | **Agent API** | Sessions read their context and change the graph through a token-scoped API and the skills in [`.github/skills`](.github/skills). |
 | 🌌 | **2D and 3D map** | The same space as a 2D canvas or a 3D view, with a timeline to replay changes. |
-| 🖥️ | **Remote machines** | Run workers on other connected machines or GitHub Codespaces. |
+| 🖥️ | **Remote machines** | Run workers on other connected machines or GitHub Codespaces (Copilot CLI sessions only). |
 
 <p align="center">
   <img src="docs/screenshots/agentic-pattern.png" alt="The Review panel (voting) agentic pattern: one agent collects the change, three reviewers check it in parallel, and a judge gives the verdict, run as an Agent Flow" width="100%">
@@ -175,6 +175,7 @@ deliberate limits.
 | Topic | Link |
 |---|---|
 | Full feature guide | [docs/guide.md](docs/guide.md) |
+| What works with each CLI | [docs/guide.md#what-works-with-each-cli](docs/guide.md#what-works-with-each-cli) |
 | Agent Flow mode | [docs/guide.md#agent-flow-mode](docs/guide.md#agent-flow-mode) |
 | How context sharing works | [docs/guide.md#how-context-sharing-works](docs/guide.md#how-context-sharing-works) |
 | API reference | [docs/guide.md#api](docs/guide.md#api) |

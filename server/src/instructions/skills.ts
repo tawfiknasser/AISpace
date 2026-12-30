@@ -6,9 +6,9 @@ import { v4 as uuid } from 'uuid';
  *
  * The session's CLI finds them in its workspace, next to the agent files AI
  * Space writes: Copilot in `.github/skills/<slug>/SKILL.md`, Claude Code in
- * `.claude/skills/<slug>/SKILL.md`. A skill
- * selected on a tab is written into every session workspace on that tab, so the
- * whole project gains the capability at once.
+ * `.claude/skills/<slug>/SKILL.md`. A skill selected on a tab is written into
+ * every session workspace on that tab, so the whole project gains the
+ * capability at once.
  */
 
 export interface Skill {
