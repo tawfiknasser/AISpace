@@ -191,7 +191,7 @@ stay still.
 | Session context overview | The session context panel is the coordinated right-panel view for a selected session's identity, project, status, branch, worktree/repo metadata, agents, saved and active permission settings, container, linked conversation, and incoming context. Right-panel collapse/expand lets the frame open from nodes and collapse or close without changing graph state. |
 | Session token usage | The **Usage** section of the session panel shows how many tokens the session has used: the total, split into new input, cache read, cache write and output, plus model calls, premium requests, AI credits and a per-model list (Claude has no premium requests or AI credits). It reads Copilot's own `usage_record` and `usage_checkpoint` events from `~/.copilot/session-state/<id>/events.jsonl`, or the usage Claude saves with each reply in its transcript (sub-agents included), reads only what was appended since the last look, and refreshes every 30 seconds. Most tokens are cache reads, because each call re-reads the conversation at a lower price. |
 | Container shared memory panel | The memory panel is the editable shared scratchpad scoped to a session's own container. Context containers use it alongside implicit context sharing; boundary containers can use it only inside the isolated group and it does not grant outside history access. |
-| Nested sub-agent graph | The sub-agent graph shows discovered nested sub-agents, parent/child ancestry, outcomes, lineage warnings, and sub-agent policy violations in the right panel. It complements the sub-agent list inside session cards and only shows relationships present in Copilot's event data rather than inventing missing ancestry. |
+| Nested sub-agent graph | The sub-agent graph shows discovered nested sub-agents, parent/child ancestry, outcomes, lineage warnings, and sub-agent policy violations in the right panel. It complements the sub-agent list inside session cards and only shows relationships present in the CLI's own data rather than inventing missing ancestry. |
 | Conversation timeline blocks and live messages | The context timeline has three tabs. **Blocks** groups saved turns into logical blocks (instead of a raw transcript) that you can expand or fork from. **Live** shows messages recorded live, newest at the top, while the saved store catches up; once saved they move to Blocks. **Activity** is the event activity view. |
 | Expanded context block and fork from here | Expanded conversation blocks reveal goals, decisions, outcomes, underlying messages, direction of latest context, and fork from timeline block. Forking from a block creates an independent session whose inherited history stops at that point while preserving other relationships where allowed. |
 | Activity timeline newest-first events | The activity view is a newest-first live event log for status, link changes, turn progress, process/sub-agent lifecycle, and tool events. Session activity panel from the right panel uses the same data and keeps bounded, sanitized snapshots so refreshes do not erase what you are inspecting. |
@@ -228,7 +228,7 @@ stay still.
 - **Native terminal and live status:** Terminal buttons open or focus macOS Terminal.app for the session workspace. AI Space classifies status from the terminal tab's process list every 3 seconds; Terminal's own busy flag is ignored because the CLI stays foregrounded even when it is waiting. For Claude, its transcript tells whether a turn is running.
 - **Terminals after a macOS log out or WindowServer restart:** a server that keeps running across that is cut off from the new login session and can no longer reach Terminal. AI Space therefore installs a small per-user LaunchAgent, `com.aispace.gui-helper` (`~/Library/LaunchAgents`, files in `~/Library/Application Support/AI Space`). macOS starts it in every login session, and the server runs AppleScript through it, over a socket only your account can use, whenever a direct run fails that way. Set `CLI_MANAGER_GUI_HELPER=0` to skip installing it.
 - **Context timeline limits and privacy:** Blocks, Live messages and Activity events are read from Copilot's saved store and live logs, including already-open log/WAL files, or from Claude's transcript. The live preview is bounded to the latest 2 MiB/100 messages, activity snapshots to the latest 400 events, fields to 8,000 characters, message excerpts to 2,000, and serialized execution details to 256 KiB; raw event JSON, binary payloads, and reasoning are not exposed.
-- **Sub-agent provenance:** Sub-agents come from the CLI's own logs. In Copilot's event logs, task starts are matched to completions and liveness is checked from the event-log lock process; Claude keeps one transcript per sub-agent next to the conversation's. Missing or unproven ancestry is shown as a warning or dashed relationship instead of inferred as fact.
+- **Sub-agent provenance:** Sub-agents come from Copilot's event logs, where task starts are matched to completions and liveness is checked from the event-log lock process. For Claude they come from the conversation's transcript and its sub-agent files; one that stops without a result counts as failed after 10 minutes without writes, or as soon as its turn ends if it ran in the foreground. Missing or unproven ancestry is shown as a warning or dashed relationship instead of inferred as fact.
 - **Generated instructions:** Workspaces are regenerated whenever agents, links, session names, project global context, skills, repositories, containers, or allowed sub-agent policy changes, so the CLI reads current AI Space instructions without terminal scraping.
 - **Security-related capabilities without dedicated screenshots:** Local security capability, session tokens / agent-scoped API, Copilot canvas plugin access, worktree / repo awareness, Copilot session binding, binding override, and project/flow/template compatibility and migration are represented in the rows whose UI exposes or depends on them; the detailed contracts remain in the Compatibility, GitHub Copilot App canvas, How context sharing works, and Security model sections.
 
@@ -1492,16 +1492,19 @@ call: `tool.execution_start` carries its name, `agent_type` and mode, and the
 matching `tool.execution_complete` carries the outcome. A start with no matching
 complete is still running.
 
-For Claude sessions: each sub-agent has its own transcript next to the conversation's, in
-`~/.claude/projects/<folder>/<conversation id>/subagents/`. The `Agent` tool call that
-started it carries its name and type, and the tool's result carries the outcome.
-
 Two details matter when reading that log:
 
 - Completion events carry only a `toolCallId`, **not** the tool name, so they
   must be matched back to their start rather than filtered by name.
 - Liveness comes from the `inuse.<pid>.lock` file beside the log, and the pid is
   probed with signal `0` because the lock outlives a crashed process.
+
+For Claude sessions, a sub-agent starts with an `Agent` tool call in the
+transcript and ends with that call's result or, for one in the background, with
+a later notification. Its own steps are in
+`~/.claude/projects/<folder>/<conversation id>/subagents/agent-<agent id>.jsonl`,
+beside the transcript. The `.meta.json` next to it names the call that started
+it, which links nested sub-agents.
 
 ## Tests
 

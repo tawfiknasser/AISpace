@@ -14,7 +14,7 @@ import SessionCliPicker from '../src/components/sessions/SessionCliPicker';
 import { loadDefaultCli } from '../src/hooks/useCli';
 import { emptyTodoDraft } from '../src/lib/projects/todos';
 import { resumeCommand } from '../src/lib/projects/scheduledAgents';
-import type { SessionActivity } from '../src/lib/sessions/sessionActivity';
+import type { ActivityEvent, SessionActivity } from '../src/lib/sessions/sessionActivity';
 import { useStore } from '../src/lib/state/store';
 import type { LiveConversation, Session, SessionCli } from '../src/types';
 
@@ -109,16 +109,18 @@ await check('live messages and activity name the CLI that wrote them', () => {
   assert.match(author(), /Copilot · Recorded live/);
   assert.match(author('claude'), /Claude · Recorded live/);
 
-  const activity = (cli: SessionCli) => ({
+  const activity = (source: ActivityEvent['source']) => ({
     linked: true, status: 'available', partial: false, truncated: false, warnings: [], privacyNotice: '',
     limits: { maxEvents: 1, maxReadBytes: 1048576, maxFieldChars: 1, maxDetailBytes: 1024 },
-    events: [{ id: 'e', sequence: 1, source: cli, kind: 'turn', timestamp: '2026-01-01T12:00:00Z', title: 'Turn', detail: '', state: 'completed', toolName: null }],
+    events: [{ id: 'e', sequence: 1, source, kind: 'turn', timestamp: '2026-01-01T12:00:00Z', title: 'Turn', detail: '', state: 'completed', toolName: null }],
   }) as unknown as SessionActivity;
-  const events = (cli: SessionCli) => renderToStaticMarkup(<ActivitySnapshot activity={activity(cli)} cli={cli} />);
+  const events = (cli: SessionCli, source: ActivityEvent['source'] = cli) => renderToStaticMarkup(<ActivitySnapshot activity={activity(source)} cli={cli} />);
   assert.match(events('copilot'), /Copilot event stream/);
   assert.match(events('copilot'), /bounded Copilot read window/);
   assert.match(events('claude'), /Claude event stream/);
   assert.match(events('claude'), /bounded Claude read window/);
+  assert.match(events('claude', 'manager'), />AI Space</);
+  assert.doesNotMatch(events('claude', 'manager'), /event stream/);
 
   const timeline = fs.readFileSync(new URL('../src/components/sessions/ContextTimeline.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(timeline, /\bCopilot\b/, 'the saved conversation takes the name from the session');
