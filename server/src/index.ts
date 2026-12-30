@@ -21,7 +21,7 @@ import { claudeConversationExists, claudeHistorySignature, isClaudeTurnRunning, 
 import { cliDefaults } from './cli/cli-defaults';
 import { projectFolderNote } from './cli/claude-run';
 import { CLAUDE_REMOTE_UNSUPPORTED, CLI_LOCKED } from './cli/cli-support';
-import { isSessionCli, sessionCli, type SessionCli } from './cli/session-cli';
+import { cliName, isSessionCli, sessionCli, type SessionCli } from './cli/session-cli';
 import { getAllAgents, createAgent, updateAgent, mergeAgents, deleteAgent, isMergeError, getSessionIdsUsingAgent } from './agents/agents';
 import {
   getAllContextLinks, createContextLink, deleteContextLink,
@@ -382,7 +382,7 @@ function resolveLinkedContext(sessionId: string) {
       };
     }
     if (!link.copilot_session_id) {
-      return { ...base, data: null, error: 'not_linked', note: 'Source session has no Copilot session linked' };
+      return { ...base, data: null, error: 'not_linked', note: 'Source session has no conversation yet' };
     }
     if (!copilotSessionExists(link.copilot_session_id)) {
       const machineId = sessionMachineId(link.source_session_id);
@@ -395,9 +395,9 @@ function resolveLinkedContext(sessionId: string) {
         };
       }
       if (!storeAvailable) {
-        return { ...base, copilot_session_id: link.copilot_session_id, data: null, error: 'store_unavailable', note: 'Copilot session store is not readable' };
+        return { ...base, copilot_session_id: link.copilot_session_id, data: null, error: 'store_unavailable', note: 'The conversation history is not readable' };
       }
-      return { ...base, copilot_session_id: link.copilot_session_id, data: null, error: 'unknown_copilot_session', note: `Copilot session ${link.copilot_session_id} no longer exists in the store` };
+      return { ...base, copilot_session_id: link.copilot_session_id, data: null, error: 'unknown_copilot_session', note: `Conversation ${link.copilot_session_id} no longer exists` };
     }
 
     if (link.link_type === 'full_history') {
@@ -1012,7 +1012,7 @@ app.post('/api/sessions/:id/fork', (req, res) => {
     return res.status(400).json({ error: 'maxTurnIndex must be an integer of -1 or greater' });
   }
   if (requestedCutoff !== undefined && !source.copilot_session_id) {
-    return res.status(409).json({ error: 'Session has no Copilot history to fork from' });
+    return res.status(409).json({ error: 'Session has no conversation history to fork from' });
   }
   if (requestedCutoff !== undefined && isSessionIsolated(source.id)) {
     return res.status(409).json({
@@ -2412,13 +2412,13 @@ function scheduledRunSessionName(agentName: string, startedAt: string): string {
   return `${agentName} · ${label}`.slice(0, 200);
 }
 
-// Turn a scheduled run into a canvas session that continues the run's Copilot conversation.
+// Turn a scheduled run into a canvas session that continues the run's conversation.
 app.post('/api/scheduled-agents/runs/:runId/open-session', (req, res) => {
   const found = getRunWithAgent(String(req.params.runId));
   if (!found) return res.status(404).json({ error: 'Run not found.' });
   const { run, agent } = found;
   if (!run.copilot_session_id || !/^[0-9a-f-]{36}$/i.test(run.copilot_session_id)) {
-    return res.status(409).json({ error: 'This run stopped before Copilot started, so there is no conversation to open.' });
+    return res.status(409).json({ error: `This run stopped before ${cliName(run.cli)} started, so there is no conversation to open.` });
   }
   if (isConversationRunning(run.copilot_session_id)) {
     return res.status(409).json({ error: 'The agent is still working in this conversation. Open it when it finishes.' });
@@ -2474,7 +2474,7 @@ function terminalBusyReason(session: SessionWithAgents): string | null {
   if (isMessageDeliveryRunning(session.id)) return 'It is reading its messages.';
   if (isCaptainAnswering(session.id)) return 'The captain is answering a question in its panel.';
   if (session.copilot_session_id && isConversationRunning(session.copilot_session_id)) return 'A scheduled agent is working in it.';
-  if (session.copilot_session_id && isSessionLive(session.copilot_session_id)) return 'It is open in another Copilot window.';
+  if (session.copilot_session_id && isSessionLive(session.copilot_session_id)) return `It is open in another ${cliName(session.cli)} window.`;
   if (session.status !== 'idle') return 'It is busy.';
   return null;
 }
@@ -3324,7 +3324,7 @@ function enforceCopilotAccess(req: express.Request, res: express.Response): bool
   if (!canAccessCopilotSession(requester.id, param(req, 'id'))) {
     res.status(403).json({
       error: 'Access denied',
-      reason: 'No sharing link grants this session access to that Copilot session.',
+      reason: 'No sharing link grants this session access to that conversation.',
     });
     return false;
   }
@@ -3334,7 +3334,7 @@ function enforceCopilotAccess(req: express.Request, res: express.Response): bool
 app.get('/api/copilot-sessions/:id/turns', (req, res) => {
   if (!enforceCopilotAccess(req, res)) return;
   if (!copilotSessionExists(req.params.id)) {
-    return res.status(404).json({ error: 'Unknown Copilot session' });
+    return res.status(404).json({ error: 'Unknown conversation' });
   }
   const token = readToken(req);
   const requester = token ? getSessionByToken(token) : null;
@@ -3345,7 +3345,7 @@ app.get('/api/copilot-sessions/:id/turns', (req, res) => {
 app.get('/api/copilot-sessions/:id/summary', (req, res) => {
   if (!enforceCopilotAccess(req, res)) return;
   if (!copilotSessionExists(req.params.id)) {
-    return res.status(404).json({ error: 'Unknown Copilot session' });
+    return res.status(404).json({ error: 'Unknown conversation' });
   }
   res.json({ summary: getCopilotSessionSummary(req.params.id) });
 });
@@ -3800,12 +3800,12 @@ app.patch('/api/sessions/:id/copilot-link', async (req, res, next) => {
   // Reject ids that do not exist, so a typo can never look like an empty session
   if (copilotSessionId) {
     if (!isStoreAvailable()) {
-      return res.status(503).json({ error: 'Copilot session store is not readable' });
+      return res.status(503).json({ error: 'The conversation history is not readable' });
     }
     if (!copilotSessionExists(copilotSessionId)) {
       return res.status(404).json({
-        error: 'Unknown Copilot session',
-        detail: `No session with id ${copilotSessionId} exists in the Copilot store.`,
+        error: 'Unknown conversation',
+        detail: `No Copilot or Claude conversation with id ${copilotSessionId} exists on this computer.`,
       });
     }
   }
@@ -4158,7 +4158,7 @@ function openSessionTerminal(sessionId: string, rawPrompt: unknown, res: any) {
     }
     if (session.copilot_session_id && isSessionLive(session.copilot_session_id)) {
       return res.status(409).json({
-        error: 'Copilot session is already live outside a managed terminal',
+        error: `This ${cliName(session.cli)} conversation is already live outside a managed terminal`,
         detail: 'Stop or focus that runtime manually before starting a new managed terminal.',
       });
     }
@@ -4947,7 +4947,7 @@ configureCaptainRuns({
     if (hasManagedTerminalRuntime(session) || hasRemoteTerminal(session.id)) return 'its terminal is open. Ask there, or close it first.';
     if (isMessageDeliveryRunning(session.id)) return 'it is reading its messages. Try again in a moment.';
     if (session.copilot_session_id && isConversationRunning(session.copilot_session_id)) return 'a scheduled agent is working in its conversation.';
-    if (session.copilot_session_id && isSessionLive(session.copilot_session_id)) return 'it is open in another Copilot window. Close it first.';
+    if (session.copilot_session_id && isSessionLive(session.copilot_session_id)) return `it is open in another ${cliName(session.cli)} window. Close it first.`;
     return null;
   },
   findCopilotSession: (session) => autoBindCopilotSession(session),
@@ -5102,7 +5102,7 @@ configureScheduledAgents({
       return `The session "${owner.name}" is reading its messages in this conversation. Try again when it finishes.`;
     }
     if (owner && owner.status !== 'idle') return `The session "${owner.name}" is busy in this conversation. Try again when it finishes.`;
-    if (isSessionLive(copilotSessionId)) return 'This conversation is open in another Copilot window. Close it first, then try again.';
+    if (isSessionLive(copilotSessionId)) return 'This conversation is open in another window. Close it first, then try again.';
     return null;
   },
 });
@@ -5445,7 +5445,7 @@ function autoBindCopilotSession(session: SessionWithAgents): string | null {
   const updated = updateSession(session.id, { copilot_session_id: found });
   if (!updated) return null;
 
-  console.log(`[copilot] Bound session ${session.id} to Copilot session ${found}`);
+  console.log(`[sessions] Bound session ${session.id} to conversation ${found}`);
   const affected = workspaceContextConsumersFor([session.id]);
   for (const sessionId of affected) syncWorkspace(sessionId);
   broadcast({ type: 'session:updated', session: updated });

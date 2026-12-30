@@ -9,6 +9,7 @@ import {
 } from '../nodes/sessions/sessions';
 import { canSessionsRelate, getAllContextLinks } from '../relationships/context';
 import { isSessionLive } from '../cli/copilot-events';
+import { cliName } from '../cli/session-cli';
 import { getPrimaryAgentSlug, getWorkspaceDir } from '../nodes/sessions/session-workspace';
 import { resolveSessionPluginLaunch } from '../instructions/plugins';
 import { buildCopilotPermissionArgs, buildCopilotPluginArgs, claudeModelArgs } from '../nodes/sessions/terminal-status';
@@ -605,7 +606,7 @@ function queuedFor(sessionId: string): MessageRow[] {
   `).all(sessionId) as MessageRow[]);
 }
 
-const SILENT_FINISH = /Copilot finished without a report\.|model returned an empty response/;
+const SILENT_FINISH = /(?:Copilot|Claude) finished without a report\.|model returned an empty response/;
 
 /** Who a group chat post was sent to, from the reader's point of view. */
 function hubAudience(postId: string, readerId: string): string {
@@ -800,7 +801,7 @@ function startDelivery(session: SessionWithAgents, messages: MessageRow[]): void
 }
 
 /**
- * Run one background Copilot turn for a claimed delivery, in the session's own
+ * Run one background turn for a claimed delivery, in the session's own
  * conversation (a new one when it has none yet), and finish the delivery.
  */
 function runCopilotTurn(
@@ -870,7 +871,7 @@ export function chatBlocker(session: SessionWithAgents): string | null {
   if (hasRemoteTerminal(session.id)) return 'Open in a terminal on its machine; type there.';
   if (hasManagedTerminalRuntime(session)) return 'Open in a terminal; type there.';
   if (session.copilot_session_id && isSessionLive(session.copilot_session_id)) {
-    return 'Open in another Copilot window; type there.';
+    return `Open in another ${cliName(session.cli)} window; type there.`;
   }
   if (session.permission_mode === 'ask') {
     return 'Uses "Confirm sensitive actions", and nobody can approve actions in the background. Switch it to Automatic safety review, or open it in a terminal.';

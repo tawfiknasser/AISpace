@@ -19,6 +19,12 @@ fs.mkdirSync(bin);
 fs.copyFileSync(path.join(__dirname, 'fixtures/messaging-copilot.cjs'), path.join(bin, 'copilot'));
 fs.chmodSync(path.join(bin, 'copilot'), 0o755);
 fs.writeFileSync(launchLog, '');
+// Claude Code reading a post and ending its turn without a word.
+fs.writeFileSync(path.join(bin, 'claude'), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: args[args.indexOf('--session-id') + 1] }));
+console.log(JSON.stringify({ type: 'result', subtype: 'success', result: '' }));
+`, { mode: 0o755 });
 let child: ChildProcess | undefined;
 let base = '';
 
@@ -200,6 +206,17 @@ async function main() {
     const latest = (await state()).deliveries.filter((d) => [a.id, b.id].includes(d.session_id)).slice(0, 2);
     assert.deepEqual(latest.map((d) => d.status), ['completed', 'completed'], `${marker}: silent wakes complete`);
   }
+
+  // The same for a member that runs Claude Code.
+  const quiet = await make('Quiet', { permission_mode: 'full_access', no_ask_user: 1, cli: 'claude' });
+  assert.equal(quiet.cli, 'claude');
+  const quietHub = await request<HubView>('/api/hubs', 'POST', { name: 'Quiet chat', tabId: tab.id, members: [quiet.id] }, undefined, 201);
+  await request(`/api/hubs/${quietHub.id}/posts`, 'POST', { body: 'Anything to add?' }, undefined, 201);
+  await until('Claude to pass', async () => (await hub(quietHub.id)).posts.some((p) => p.kind === 'pass'), 20000);
+  const quietDelivery = (await state()).deliveries.find((d) => d.session_id === quiet.id)!;
+  assert.deepEqual([quietDelivery.status, quietDelivery.error], ['completed', null]);
+  await request(`/api/hubs/${quietHub.id}`, 'DELETE');
+  await request(`/api/sessions/${quiet.id}`, 'DELETE');
 
   // Tasks: dependencies block, claims are exclusive, overlapping areas need force.
   await request(`/api/hubs/${team.id}`, 'PATCH', { leadSessionId: careful.id });

@@ -11,6 +11,7 @@ process.env.CLI_MANAGER_DATA_DIR = path.join(root, 'data');
 process.env.CLI_MANAGER_DB_PATH = path.join(root, 'test.db');
 process.env.CLI_MANAGER_WORKSPACES_DIR = path.join(root, 'workspaces');
 process.env.CLI_MANAGER_SCHEDULED_AGENTS_DIR = path.join(root, 'agents');
+process.env.CLI_MANAGER_FLOW_DIR = path.join(root, 'flows');
 process.env.CLAUDE_CONFIG_DIR = claudeHome;
 fs.mkdirSync(process.env.CLI_MANAGER_DATA_DIR);
 
@@ -21,6 +22,7 @@ const { applyCognitionAction } = require('../src/agents/cognition') as typeof im
 const { spawnTeammateSession } = require('../src/teamwork/teams') as typeof import('../src/teamwork/teams');
 const { createMachine } = require('../src/machines/machines') as typeof import('../src/machines/machines');
 const sa = require('../src/automation/scheduled-agents') as typeof import('../src/automation/scheduled-agents');
+const flows = require('../src/automation/agent-flows') as typeof import('../src/automation/agent-flows');
 
 /** A folder with stand-ins for these CLIs, as the whole PATH. */
 function pathWith(...commands: string[]): string {
@@ -129,6 +131,29 @@ async function scheduledRuns() {
   assert.equal(next.cli, 'claude');
   assert.equal((await finished(sa.startRun(agent.id, 'manual').id)).cli, 'copilot');
   assert.deepEqual(used, ['claude', 'claude', 'copilot']);
+
+  // A space agent is told where its identity's folder keeps the skills.
+  const identity = newSession({ cli: 'claude' });
+  getDb().prepare('UPDATE sessions SET scheduled_agent_id = ? WHERE id = ?').run(agent.id, identity.id);
+  sa.setAgentSpace(agent.id, getSession(identity.id)!.tab_id);
+  for (const [cli, folder] of [['claude', '.claude/skills'], ['copilot', '.github/skills']] as const) {
+    getDb().prepare('UPDATE sessions SET cli = ? WHERE id = ?').run(cli, identity.id);
+    assert.ok(sa.spacePromptForAgent(agent.id)!.includes(`the skills under ${folder} `), cli);
+  }
+}
+
+/** A flow whose CLI is not installed says which one is missing. */
+async function flowWithoutCli() {
+  process.env.PATH = pathWith();
+  for (const [cli, name] of [['claude', 'Claude'], ['copilot', 'Copilot']] as const) {
+    const session = newSession({ cli });
+    const flow = flows.createFlow(getSession(session.id)!.tab_id, `${name} flow`, 'Try it');
+    flows.addFlowNode(flow.id, { sessionId: session.id, name: 'Only', role: 'worker', maxRetries: 0 });
+    flows.startFlow(flow.id);
+    const only = () => flows.getFlow(flow.id)!.current_run!.node_runs[0];
+    for (let i = 0; i < 100 && !only().error; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.match(only().error ?? '', new RegExp(`^Could not start ${name}.*ENOENT`));
+  }
 }
 
 /** Runs from before the column get the CLI whose transcript exists. */
@@ -158,6 +183,7 @@ async function main() {
     workers(machine.id);
     teammates(machine.id);
     await scheduledRuns();
+    await flowWithoutCli();
     olderRuns();
     console.log('cli-choice: ok');
   } finally {

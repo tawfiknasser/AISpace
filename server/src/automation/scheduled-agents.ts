@@ -516,13 +516,16 @@ export function spacePromptForAgent(agentId: string): string | null {
     `You belong to the AI Space project "${tab.name}". Your work is for that project.`,
     sessions.length ? `Sessions in it: ${sessions.map((s) => `"${s.name}"`).join(', ')}.` : 'It has no sessions yet.',
   ];
-  const identity = db.prepare('SELECT id FROM sessions WHERE scheduled_agent_id = ?').get(agent.id) as { id: string } | undefined;
-  if (identity) lines.push('', ...agentAccessPrompt(identity.id, agent.permission_mode));
+  const identity = db.prepare('SELECT id, cli FROM sessions WHERE scheduled_agent_id = ?').get(agent.id) as { id: string; cli: SessionCli } | undefined;
+  if (identity) lines.push('', ...agentAccessPrompt(identity.id, identity.cli, agent.permission_mode));
   return lines.join('\n');
 }
 
+/** Where a session's workspace keeps its skills; the folder is laid out for that session's CLI. */
+const SKILL_FOLDERS: Record<SessionCli, string> = { copilot: '.github/skills', claude: '.claude/skills' };
+
 /** Tells a space agent how to reach the nodes the user connected to its card on the map. */
-function agentAccessPrompt(identityId: string, permissionMode: string): string[] {
+function agentAccessPrompt(identityId: string, identityCli: SessionCli, permissionMode: string): string[] {
   const db = getDb();
   const names = (sql: string): string[] => (db.prepare(sql).all({ id: identityId }) as { label: string }[]).map((row) => row.label);
   const connected = [
@@ -539,7 +542,7 @@ function agentAccessPrompt(identityId: string, permissionMode: string): string[]
     'You have your own AI Space identity for this run. Your environment has $AI_SPACE_API (the server URL) and $AI_SPACE_TOKEN (your token).',
     'Call the agent API with the token header, for example:',
     'curl -s -H "X-CLI-Manager-Token: $AI_SPACE_TOKEN" "$AI_SPACE_API/api/agent/cognition"',
-    'Your folder (added to this run) has AGENTS.md and the skills under .github/skills that describe each API: databases, documents, functions, queues, group chats, messages and triggers.',
+    `Your folder (added to this run) has AGENTS.md and the skills under ${SKILL_FOLDERS[identityCli]} that describe each API: databases, documents, functions, queues, group chats, messages and triggers.`,
     connected.length
       ? `Connected to you on the map: ${connected.join('; ')}.`
       : 'Nothing is connected to you on the map yet. The user can draw a line from your card to a node to give you access.',
@@ -1272,6 +1275,7 @@ function publicRun(row: ScheduledAgentRunRow & { agent_name?: string; agent_avat
       output: row.output,
       activity: parseJsonArray<string>(row.activity),
       delivery: (() => { try { return JSON.parse(row.delivery || '{}'); } catch { return {}; } })(),
+      cli: row.cli,
       copilotSessionId: row.copilot_session_id,
       cwd: row.cwd,
     } : {}),

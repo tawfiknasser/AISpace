@@ -399,6 +399,7 @@ async function main() {
   check('inbox items carry the agent avatar field', res.body.items.every((item: any) => 'agentAvatar' in item));
   res = await call('GET', `/runs/${res.body.items[0].id}`);
   check('run detail has output, activity and delivery', 'output' in res.body && Array.isArray(res.body.activity) && typeof res.body.delivery === 'object');
+  check('run detail names the CLI its conversation belongs to', ['copilot', 'claude'].includes(res.body.cli), res.body.cli);
   res = await call('POST', '/runs/done-run/continue', { prompt: '' });
   check('API continue validates the request', res.status === 400);
   res = await call('POST', '/runs/done-run/continue', { prompt: 'And summarize it in one line.' });
