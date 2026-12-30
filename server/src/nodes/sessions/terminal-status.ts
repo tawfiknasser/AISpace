@@ -14,6 +14,7 @@
  */
 
 import { cliDefaults } from '../../cli/cli-defaults';
+import { isClaudeModel } from '../../cli/cli-support';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -196,7 +197,7 @@ export function claudeModelArgs(session: { model?: string | null; reasoning_effo
   if (!session) return [];
   const args: string[] = [];
   const own = session.model?.trim();
-  const model = own && /^claude-[\w.-]+$/.test(own) ? own : cliDefaults().claudeModel;
+  const model = own && isClaudeModel(own) ? own : cliDefaults().claudeModel;
   if (model) args.push('--model', model.replace(/\./g, '-'));
   const effort = session.reasoning_effort;
   if (effort && ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) args.push('--effort', effort);

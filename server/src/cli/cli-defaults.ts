@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { dataRoot } from '../db/data-root';
+import { isClaudeModel } from './cli-support';
 import type { SessionCli } from './session-cli';
 
 /**
@@ -26,7 +27,7 @@ export function cliDefaults(): CliDefaults {
   }
   return {
     cli: raw?.cli === 'claude' ? 'claude' : 'copilot',
-    claudeModel: typeof raw?.claudeModel === 'string' && /^claude-[\w.-]+$/.test(raw.claudeModel) ? raw.claudeModel : null,
+    claudeModel: typeof raw?.claudeModel === 'string' && isClaudeModel(raw.claudeModel) ? raw.claudeModel : null,
     projectDirs: Array.isArray(raw?.projectDirs)
       ? raw.projectDirs.filter((dir: unknown): dir is string => typeof dir === 'string' && path.isAbsolute(dir))
       : [],

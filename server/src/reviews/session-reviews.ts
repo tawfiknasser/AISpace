@@ -9,6 +9,11 @@ import { getSession, hasManagedTerminalRuntime } from '../nodes/sessions/session
 import { readLatestConversationAnswer } from '../cli/conversation-timeline';
 import { isSessionTurnRunning } from '../cli/copilot-events';
 import { isClaudeTurnRunning } from '../cli/claude-history';
+import { createClaudeOutputReader } from '../cli/claude-run';
+import { cliDefaults } from '../cli/cli-defaults';
+import { CLAUDE_MODEL_ALIASES, isClaudeModel } from '../cli/cli-support';
+import { cliName, sessionCli, SESSION_CLI_NAMES, type SessionCli } from '../cli/session-cli';
+import { claudeModelArgs } from '../nodes/sessions/terminal-status';
 import { getDocument, saveDocument } from '../nodes/documents/documents';
 import { managedMarkdownPath, readManagedMarkdown, openManagedMarkdown, MarkdownFileError } from '../nodes/documents/markdown-files';
 import { reviewFileInfo, writeReviewFile, syncReviewFile, readReviewFile, acceptImportedFile } from './review-files';
@@ -58,6 +63,9 @@ export interface ReviewRun {
   round_id: string;
   action: 'revision' | 'comments';
   model: string | null;
+  /** The CLI that did this run. */
+  cli: SessionCli;
+  /** Null for Claude: its review runs are not saved, so there is nothing to open. */
   copilot_session_id: string | null;
   state: 'running' | 'succeeded' | 'failed';
   log: string;
@@ -69,11 +77,11 @@ export interface ReviewRun {
 }
 /** Live progress reported by an executor while the AI works. */
 export type ReviewProgress =
-  | { kind: 'session'; copilotSessionId: string; model?: string | null }
+  | { kind: 'session'; copilotSessionId: string | null; model?: string | null }
   | { kind: 'status'; text: string }
   | { kind: 'reasoning'; text: string }
   | { kind: 'output'; text: string };
-export interface ReviewRunOptions { model?: string; onProgress?: (progress: ReviewProgress) => void; idleTimeoutMs?: number; maxRuntimeMs?: number }
+export interface ReviewRunOptions { cli?: SessionCli; model?: string; onProgress?: (progress: ReviewProgress) => void; idleTimeoutMs?: number; maxRuntimeMs?: number }
 export const REVIEW_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 export const REVIEW_MAX_RUNTIME_MS = 30 * 60 * 1000;
 type StoredRound = Omit<ReviewRound, 'comments'> & { comments: string };
@@ -116,7 +124,7 @@ export async function captureLatestAnswer(sessionId: string): Promise<{
   const selected = session.copilot_session_id;
   if (!selected) {
     throw new ReviewError(409, hasManagedTerminalRuntime(session)
-      ? 'Copilot is still connecting. Wait for its first answer, then choose Review latest answer again.'
+      ? `${cliName(session.cli)} is still connecting. Wait for its first answer, then choose Review latest answer again.`
       : 'Start or link this session before reviewing its answer.');
   }
   if (isSessionTurnRunning(selected) || (session.cli === 'claude' && isClaudeTurnRunning(selected))) throw new ReviewError(409, 'Wait for the current AI turn to finish before starting a review.');
@@ -350,8 +358,12 @@ function parseAiReplies(content: string, targets: ReviewComment[]): Map<string, 
 const MODEL_ID = /^[a-z0-9][a-z0-9._-]{0,79}$/i;
 let modelCache: { at: number; models: string[] } | null = null;
 
-/** Models offered by the installed Copilot CLI, read from its own configuration help. */
-export async function listReviewModels(): Promise<string[]> {
+/** Models the CLI offers: Copilot's from its own configuration help, Claude's by its short names. */
+export async function listReviewModels(cli: SessionCli): Promise<string[]> {
+  return cli === 'claude' ? CLAUDE_MODEL_ALIASES : listCopilotModels();
+}
+
+async function listCopilotModels(): Promise<string[]> {
   if (modelCache && Date.now() - modelCache.at < 10 * 60 * 1000) return modelCache.models;
   const text = await new Promise<string>((resolve) => {
     const { CLI_MANAGER_CAPABILITY_TOKEN: _capability, ...env } = process.env;
@@ -369,12 +381,13 @@ export async function listReviewModels(): Promise<string[]> {
   return models;
 }
 
-function parseModel(value: unknown): string | undefined {
+function parseModel(value: unknown, cli: SessionCli): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   if (typeof value !== 'string' || !MODEL_ID.test(value)) throw new ReviewError(400, 'Choose a valid AI model.');
-  if (value !== 'auto' && modelCache?.models.length && !modelCache.models.includes(value)) {
-    throw new ReviewError(400, `The Copilot CLI does not offer the model "${value}".`);
-  }
+  const offered = cli === 'claude'
+    ? isClaudeModel(value)
+    : value === 'auto' || !modelCache?.models.length || modelCache.models.includes(value);
+  if (!offered) throw new ReviewError(400, `${SESSION_CLI_NAMES[cli].label} does not offer the model "${value}".`);
   return value;
 }
 
@@ -385,12 +398,12 @@ export function listReviewRuns(sessionId: string, reviewId: string): ReviewRun[]
 }
 
 /** Collects executor progress and persists it at most once a second while the AI works. */
-function trackRun(reviewId: string, roundId: string, action: 'revision' | 'comments', model: string | undefined) {
+function trackRun(reviewId: string, roundId: string, action: 'revision' | 'comments', cli: SessionCli, model: string | undefined) {
   const id = randomUUID();
   const started = new Date();
-  getDb().prepare(`INSERT INTO session_review_runs (id, review_id, round_id, action, model, log, started_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`)
-    .run(id, reviewId, roundId, action, model ?? null,
+  getDb().prepare(`INSERT INTO session_review_runs (id, review_id, round_id, action, cli, model, log, started_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, reviewId, roundId, action, cli, model ?? null,
       `${started.toISOString().slice(11, 19)} Started ${action === 'comments' ? 'replying to comments' : 'a revision'}${model ? ` with ${model}` : ' with the default model'}\n`,
       started.toISOString());
   const state = { log: '', reasoning: '', output: '', copilotSessionId: null as string | null, model: model ?? null };
@@ -412,7 +425,7 @@ function trackRun(reviewId: string, roundId: string, action: 'revision' | 'comme
       if (progress.kind === 'session') {
         state.copilotSessionId = progress.copilotSessionId;
         if (progress.model) state.model = progress.model;
-        line(`Copilot session ${progress.copilotSessionId}${progress.model ? ` · model ${progress.model}` : ''}`);
+        line(`${cliName(cli)} ${progress.copilotSessionId ? `session ${progress.copilotSessionId}` : 'started'}${progress.model ? ` · model ${progress.model}` : ''}`);
       } else if (progress.kind === 'status') line(progress.text);
       else if (progress.kind === 'reasoning') state.reasoning = tail(state.reasoning + progress.text, MAX_RUN_REASONING * 2);
       else state.output = tail(state.output + progress.text, MAX_RUN_OUTPUT * 2);
@@ -436,7 +449,10 @@ function startReviewAction(
 ): Review {
   let prompt = '';
   let targets: ReviewComment[] = [];
-  const model = parseModel(value && typeof value === 'object' ? (value as Record<string, unknown>).model : undefined);
+  // A document has no conversation of its own, so its review runs the default CLI.
+  const session = assertSession(sessionId);
+  const cli = session.kind === 'document' ? cliDefaults().cli : sessionCli(session);
+  const model = parseModel(value && typeof value === 'object' ? (value as Record<string, unknown>).model : undefined, cli);
   let run!: ReturnType<typeof trackRun>;
   const result = getDb().transaction(() => {
     const review = saveReviewDraft(sessionId, id, roundId, value);
@@ -450,7 +466,7 @@ function startReviewAction(
     if (action === 'revision' && !round.comments.length && !round.note) throw new ReviewError(400, 'Add a line comment or general feedback first.');
     prompt = reviewPrompt(review, action, targets, context);
     getDb().prepare("UPDATE session_review_rounds SET state = 'running', active_action = ?, error = NULL, version = version + 1 WHERE id = ?").run(action, roundId);
-    run = trackRun(id, roundId, action, model);
+    run = trackRun(id, roundId, action, cli, model);
     return getReview(sessionId, id);
   })();
   activityListener(sessionId);
@@ -458,7 +474,7 @@ function startReviewAction(
   active.set(roundId, { sessionId, controller });
   void (async () => {
     try {
-      const content = (await execute(prompt, controller.signal, { model, onProgress: run.onProgress })).trim();
+      const content = (await execute(prompt, controller.signal, { cli, model, onProgress: run.onProgress })).trim();
       if (controller.signal.aborted) throw new Error('Review iteration cancelled. Your comments are saved.');
       if (!content || content.length > MAX_TEXT) throw new Error('The AI returned an empty answer or exceeded the 64 KB limit. Your comments are saved.');
       const aiReplies = action === 'comments' ? parseAiReplies(content, targets) : null;
@@ -542,8 +558,96 @@ export const REVIEW_COPILOT_ARGS = [
   '--disable-builtin-mcps', '--deny-tool', 'shell', 'write', 'read', 'memory', '--available-tools',
 ];
 
+/**
+ * Claude with the same limits: no tools, no MCP servers and no saved session.
+ * Safe mode leaves out hooks, skills, plugins and every CLAUDE.md, but keeps a
+ * sign-in that is configured in the user's settings.
+ */
+export const REVIEW_CLAUDE_ARGS = [
+  '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+  '--safe-mode', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence',
+];
+
+interface ReviewOutputReader {
+  push(chunk: string): void;
+  end(): string;
+  /** Why the run failed, when the CLI says so in its output instead of on stderr. */
+  failure?(): string | null;
+}
+
+interface ReviewRunner {
+  args(prompt: string, model: string | undefined): string[];
+  /** The prompt goes through stdin instead of the arguments. */
+  promptOnStdin: boolean;
+  reader(onProgress?: (progress: ReviewProgress) => void): ReviewOutputReader;
+}
+
+const REVIEW_RUNNERS: Record<SessionCli, ReviewRunner> = {
+  copilot: {
+    args: (prompt, model) => [...REVIEW_COPILOT_ARGS, ...(model ? ['--model', model] : []), '-p', prompt],
+    promptOnStdin: false,
+    reader: createCopilotReviewReader,
+  },
+  claude: {
+    args: (_prompt, model) => [...REVIEW_CLAUDE_ARGS, ...claudeModelArgs({ model })],
+    promptOnStdin: true,
+    reader: createClaudeReviewReader,
+  },
+};
+
+/** Reports Claude's stream-json events as live progress; the background-run reader decides the final answer. */
+function createClaudeReviewReader(onProgress?: (progress: ReviewProgress) => void): ReviewOutputReader {
+  const report = (progress: ReviewProgress) => { try { onProgress?.(progress); } catch { /* progress is best effort */ } };
+  const final = createClaudeOutputReader(() => {}, () => {});
+  let pending = '';
+  let retained = 0;
+  let failure: string | null = null;
+  const tooLong = () => new Error('The Claude output exceeded the 2 MB limit. Your comments are saved.');
+  const handle = (line: string) => {
+    if (!line.trim()) return;
+    let event: any;
+    try { event = JSON.parse(line); }
+    catch { throw new Error('Claude returned invalid machine-readable output. Your comments are saved; try again.'); }
+    if (event?.type === 'stream_event') {
+      const delta = event.event?.delta;
+      if (delta?.type === 'thinking_delta' && typeof delta.thinking === 'string') report({ kind: 'reasoning', text: delta.thinking });
+      if (delta?.type === 'text_delta' && typeof delta.text === 'string') report({ kind: 'output', text: delta.text });
+      return;
+    }
+    retained += line.length;
+    if (retained > MAX_CLI_OUTPUT) throw tooLong();
+    if (event?.type === 'system' && event.subtype === 'init') {
+      report({ kind: 'session', copilotSessionId: null, model: typeof event.model === 'string' ? event.model : null });
+    } else if (event?.type === 'result') {
+      final.push(`${line}\n`);
+      if (event.is_error && typeof event.result === 'string') failure = event.result.trim() || null;
+      else report({ kind: 'status', text: `Claude finished${typeof event.duration_ms === 'number' ? ` · ${Math.round(event.duration_ms / 1000)}s` : ''}` });
+    }
+  };
+  return {
+    push(chunk) {
+      pending += chunk;
+      let index: number;
+      while ((index = pending.indexOf('\n')) >= 0) {
+        const line = pending.slice(0, index);
+        pending = pending.slice(index + 1);
+        handle(line);
+      }
+      if (pending.length > MAX_CLI_OUTPUT) throw tooLong();
+    },
+    end() {
+      handle(pending);
+      pending = '';
+      const answer = final.end();
+      if (answer.length > MAX_TEXT) throw new Error('The AI answer exceeded the 64 KB limit. Your comments are saved.');
+      return answer;
+    },
+    failure: () => failure,
+  };
+}
+
 /** Incrementally decodes Copilot's JSONL events, reporting live progress and keeping only the final answer. */
-function createReviewOutputReader(onProgress?: (progress: ReviewProgress) => void) {
+function createCopilotReviewReader(onProgress?: (progress: ReviewProgress) => void): ReviewOutputReader {
   let pending = '';
   let answer = '';
   let completed = false;
@@ -623,13 +727,17 @@ function createReviewOutputReader(onProgress?: (progress: ReviewProgress) => voi
 }
 
 export async function executeReview(prompt: string, signal: AbortSignal, options: ReviewRunOptions = {}): Promise<string> {
+  const cli = options.cli ?? 'copilot';
+  const runner = REVIEW_RUNNERS[cli];
   const cwd = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'clicp-review-'));
   try {
     return await new Promise<string>((resolve, reject) => {
       const { CLI_MANAGER_CAPABILITY_TOKEN: _capability, ...env } = process.env;
-      const args = [...REVIEW_COPILOT_ARGS, ...(options.model ? ['--model', options.model] : []), '-p', prompt];
-      const child = spawn('copilot', args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
-      const reader = createReviewOutputReader(options.onProgress);
+      const child = spawn(SESSION_CLI_NAMES[cli].command, runner.args(prompt, options.model), { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+      // A CLI that exits early closes its input; its exit code already tells what happened.
+      child.stdin.on('error', () => {});
+      child.stdin.end(runner.promptOnStdin ? prompt : undefined);
+      const reader = runner.reader(options.onProgress);
       let errors = '';
       let reason: string | null = null;
       let forceKill: ReturnType<typeof setTimeout> | undefined;
@@ -646,8 +754,8 @@ export async function executeReview(prompt: string, signal: AbortSignal, options
       const idleMs = options.idleTimeoutMs ?? REVIEW_IDLE_TIMEOUT_MS;
       const maxMs = options.maxRuntimeMs ?? REVIEW_MAX_RUNTIME_MS;
       const minutes = (ms: number) => `${Math.round(ms / 60000)} minute${Math.round(ms / 60000) === 1 ? '' : 's'}`;
-      // Copilot streams output while it works, so only stop a run that has gone silent or exceeded the overall cap.
-      const idle = setTimeout(() => stop(`Copilot sent nothing for ${minutes(idleMs)}, so the review was stopped. Your comments are saved.`), idleMs);
+      // The CLI streams output while it works, so only stop a run that has gone silent or exceeded the overall cap.
+      const idle = setTimeout(() => stop(`${cliName(cli)} sent nothing for ${minutes(idleMs)}, so the review was stopped. Your comments are saved.`), idleMs);
       const resetIdle = () => { idle.refresh(); };
       const timeout = setTimeout(() => stop(`Review stopped after the ${minutes(maxMs)} limit. Your comments are saved.`), maxMs);
       child.stdout.setEncoding('utf8');
@@ -667,7 +775,7 @@ export async function executeReview(prompt: string, signal: AbortSignal, options
         clearTimeout(forceKill);
         signal.removeEventListener('abort', abort);
         if (reason || spawnError || code !== 0) {
-          reject(new Error(reason ?? spawnError?.message ?? `Copilot exited with code ${code}: ${errors || 'No error details.'}`));
+          reject(new Error(reason ?? spawnError?.message ?? reader.failure?.() ?? `${cliName(cli)} exited with code ${code}: ${errors || 'No error details.'}`));
         } else {
           try { resolve(reader.end()); }
           catch (error) { reject(error); }

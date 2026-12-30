@@ -75,6 +75,7 @@ async function main() {
 
   // Only Claude models pass through.
   assert.deepEqual(claudeModelArgs({ model: 'claude-opus-4.5', reasoning_effort: 'high' }), ['--model', 'claude-opus-4-5', '--effort', 'high']);
+  assert.deepEqual(claudeModelArgs({ model: 'opus' }), ['--model', 'opus']);
   assert.deepEqual(claudeModelArgs({ model: 'gpt-5', reasoning_effort: 'none' }), []);
 
   // Transcript parsing: wrappers, meta, sidechains, tool results and duplicates are left out.

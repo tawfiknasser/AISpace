@@ -133,6 +133,7 @@ function initSchema() {
       round_id TEXT NOT NULL REFERENCES session_review_rounds(id) ON DELETE CASCADE,
       action TEXT NOT NULL CHECK(action IN ('revision', 'comments')),
       model TEXT,
+      cli TEXT NOT NULL DEFAULT 'copilot',
       copilot_session_id TEXT,
       state TEXT NOT NULL DEFAULT 'running' CHECK(state IN ('running', 'succeeded', 'failed')),
       log TEXT NOT NULL DEFAULT '',
@@ -1442,6 +1443,12 @@ function migrate() {
   if (databaseNodeCols.length > 0 && !databaseNodeCols.some((c) => c.name === 'remote_id')) {
     db.exec('ALTER TABLE database_nodes ADD COLUMN remote_id TEXT');
     console.log('[db] Added missing column database_nodes.remote_id');
+  }
+
+  const reviewRunCols = db.prepare('PRAGMA table_info(session_review_runs)').all() as { name: string }[];
+  if (reviewRunCols.length > 0 && !reviewRunCols.some((c) => c.name === 'cli')) {
+    db.exec("ALTER TABLE session_review_runs ADD COLUMN cli TEXT NOT NULL DEFAULT 'copilot'");
+    console.log('[db] Added missing column session_review_runs.cli');
   }
 
   const flowRunCols = db.prepare('PRAGMA table_info(agent_flow_runs)').all() as { name: string }[];

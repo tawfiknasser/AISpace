@@ -872,10 +872,12 @@ app.use('/api/sessions/:id', (req, res, next) => {
 });
 
 app.get('/api/sessions/:id/context-blocks', createConversationTimelineHandler(getSession));
-app.get('/api/review-models', async (_req, res, next) => {
+app.get('/api/review-models', async (req, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ models: await listReviewModels() });
+    const cli = req.query.cli === undefined ? cliDefaults().cli : req.query.cli;
+    if (!isSessionCli(cli)) return res.status(400).json({ error: 'cli must be "copilot" or "claude"' });
+    res.json({ cli, models: await listReviewModels(cli) });
   } catch (error) { next(error); }
 });
 
