@@ -1132,6 +1132,10 @@ app.patch('/api/sessions/:id', (req, res) => {
       if (hasManagedTerminalRuntime(previous)) {
         return res.status(409).json({ error: 'Close this session\'s terminal before changing its CLI.' });
       }
+      // Its first background turn saves the conversation id when it ends, and that id belongs to the old CLI.
+      if (isMessageDeliveryRunning(previous.id) || isCaptainAnswering(previous.id)) {
+        return res.status(409).json({ error: 'Wait for this session to finish its background turn before changing its CLI.' });
+      }
       const machine = req.body.machine_id === undefined ? previous.machine_id : req.body.machine_id;
       if (req.body.cli === 'claude' && machine) return res.status(400).json({ error: CLAUDE_REMOTE_UNSUPPORTED });
       // An id Claude never used must not carry over to the other CLI.
