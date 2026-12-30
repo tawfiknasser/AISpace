@@ -119,14 +119,15 @@ export function getClaudeSubagentSummary(conversationId: string): SubagentSummar
   const logs = [{ owner: null as string | null, log: read(transcript) }, ...files.map(({ agentId, file }) => ({ owner: agentId, log: read(file) }))];
   const ends = new Map(logs.flatMap(({ log }) => [...log.ends]));
 
-  const turnRunning = isClaudeTurnRunning(conversationId);
+  let turn: boolean | undefined;
+  const turnRunning = () => turn ??= isClaudeTurnRunning(conversationId);
   const open = isClaudeConversationOpen(conversationId);
   const subagents = logs.flatMap(({ owner, log }) => [...log.calls.values()].map((call): Subagent => {
     const end = ends.get(call.toolCallId);
     const own = byCall.get(call.toolCallId);
     const lastSeenMs = Math.max(own?.modifiedMs ?? 0, Date.parse(call.startedAt ?? '') || 0);
     // Without an end, an agent still runs only while the turn or, in the background, its own file moves on.
-    const running = !end && (call.background || owner ? open !== false && Date.now() - lastSeenMs < STALE_TURN_MS : turnRunning);
+    const running = !end && (call.background || owner ? open !== false && Date.now() - lastSeenMs < STALE_TURN_MS : turnRunning());
     const parentCall = owner ? callOf.get(owner) : undefined;
     return {
       id: taskId(conversationId, call.toolCallId), sourceSessionId: conversationId, toolCallId: call.toolCallId,
@@ -141,7 +142,7 @@ export function getClaudeSubagentSummary(conversationId: string): SubagentSummar
   }));
   const count = (status: Subagent['status']) => subagents.filter((agent) => agent.status === status).length;
   return {
-    live: open ?? turnRunning, running: count('running'), completed: count('completed'), failed: count('failed'),
+    live: open ?? turnRunning(), running: count('running'), completed: count('completed'), failed: count('failed'),
     subagents, rootSessionId: conversationId, lineageWarnings: [],
   };
 }

@@ -247,8 +247,17 @@ export function isClaudeTurnRunning(conversationId: string | null | undefined): 
   return !!entry && isEntryWorking(entry);
 }
 
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const OPEN_TTL_MS = 1_000;
-let open: { directory: string; readAt: number; ids: Set<string> | null } | null = null;
+let open: { directory: string; readAt: number; pids: Map<string, number> | null } | null = null;
 
 /**
  * Whether a Claude process has this conversation open. Claude keeps a
@@ -257,23 +266,26 @@ let open: { directory: string; readAt: number; ids: Set<string> | null } | null 
 export function isClaudeConversationOpen(conversationId: string): boolean | null {
   const directory = path.join(claudeConfigDir(), 'sessions');
   if (!open || open.directory !== directory || Date.now() - open.readAt >= OPEN_TTL_MS) {
-    let ids: Set<string> | null = null;
+    let pids: Map<string, number> | null = null;
     try {
-      ids = new Set(fs.readdirSync(directory).flatMap((name) => {
+      pids = new Map(fs.readdirSync(directory).flatMap((name): Array<[string, number]> => {
         const pid = Number(/^(\d+)\.json$/.exec(name)?.[1]);
         if (!pid) return [];
         try {
+          const { sessionId } = JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8'));
           // The file can outlive a crashed process.
-          process.kill(pid, 0);
-          return [String(JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8')).sessionId)];
+          return isAlive(pid) ? [[String(sessionId), pid]] : [];
         } catch {
           return [];
         }
       }));
     } catch { /* an older Claude, or none has run yet */ }
-    open = { directory, readAt: Date.now(), ids };
+    open = { directory, readAt: Date.now(), pids };
   }
-  return open.ids && open.ids.has(conversationId);
+  if (!open.pids) return null;
+  const pid = open.pids.get(conversationId);
+  // Checked again: a run that just ended must not block the next one.
+  return pid !== undefined && isAlive(pid);
 }
 
 export interface ClaudeProgress {
@@ -315,10 +327,9 @@ export function readClaudeChatMessages(conversationId: string, limit = 80) {
   };
 }
 
-/** Changes whenever one of these Claude conversations is written. Its sub-agents' own files do not count. */
-export function claudeHistorySignature(conversationIds: readonly string[]): string {
-  return conversationIds.map((id) => {
-    const file = findClaudeTranscript(id);
-    return file ? signatureOf(file)?.signature ?? 'missing' : 'missing';
-  }).join('|');
+/** Changes whenever this conversation or one of its sub-agents is written, and when Claude opens or leaves it. */
+export function claudeHistorySignature(conversationId: string): string {
+  const file = findClaudeTranscript(conversationId);
+  const agents = file ? claudeSubagentFiles(file).map((agent) => `${agent.agentId}:${agent.size}:${agent.modifiedMs}`) : [];
+  return [file && signatureOf(file)?.signature, isClaudeConversationOpen(conversationId), ...agents].join('|');
 }

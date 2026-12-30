@@ -1,6 +1,7 @@
 /**
  * Live features of Claude sessions, read from Claude's own transcript: token
- * usage, activity, patrol, sub-agents, the timeline and the latest answer.
+ * usage, activity, patrol, sub-agents, the timeline, the latest answer and change
+ * notifications.
  * Every transcript here is invented.
  */
 import assert from 'node:assert/strict';
@@ -21,6 +22,9 @@ const { createSessionActivityHandler, readCliActivity } = require('../src/nodes/
 const { patrolSession } = require('../src/agents/patrol') as typeof import('../src/agents/patrol');
 const { readSubagentSummary } = require('../src/cli/subagent-summary') as typeof import('../src/cli/subagent-summary');
 const { isSessionLive } = require('../src/cli/copilot-events') as typeof import('../src/cli/copilot-events');
+const { createConversationTimelineHandler, readLatestConversationAnswer } = require('../src/cli/conversation-timeline') as typeof import('../src/cli/conversation-timeline');
+const { watchConversationSession } = require('../src/cli/conversation-watch') as typeof import('../src/cli/conversation-watch');
+const { claudeHistorySignature } = require('../src/cli/claude-history') as typeof import('../src/cli/claude-history');
 const { createSession, getSession, updateSession } = require('../src/nodes/sessions/sessions');
 
 const folder = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-ws');
@@ -196,6 +200,68 @@ const tests: Array<[string, () => Promise<void>]> = [
     c.add(user('[Request interrupted by user for tool use]'));
     assert.equal(states().t4, 'failed');
     assert.ok(!JSON.stringify(read()).includes('PRIVATE-THOUGHT'));
+  }],
+
+  ['the timeline shows the turn Claude works on as live, then as saved', async () => {
+    const c = conversation();
+    const read = async () => (await get(createConversationTimelineHandler(session(c.id)))).body;
+    c.add(user('First'), assistant('m1', text('One')), user('Second'), assistant('m2', thinking, 'tool_use'),
+      assistant('m2', text('Let me look.'), 'tool_use'), assistant('m2', call('t1', 'Read', { file_path: 'a' }), 'tool_use'));
+    const working = await read();
+    assert.equal(working.linked, true);
+    assert.equal(working.totalTurns, 1);
+    assert.deepEqual([working.live.status, working.live.scope, working.history.status], ['available', 'selected_session', 'available']);
+    assert.deepEqual(working.live.messages.map((message: any) => [message.role, message.content, message.state]),
+      [['user', 'Second', 'recorded'], ['assistant', 'Let me look.', 'recorded']]);
+    assert.ok(!JSON.stringify(working.blocks).includes('Second'), 'nothing is shown twice');
+    c.add(user([result('t1', 'x')]), assistant('m3', text('Two')));
+    const done = await read();
+    assert.equal(done.totalTurns, 2);
+    assert.deepEqual([done.live.status, done.live.messages], ['empty', []]);
+    assert.ok(JSON.stringify(done.blocks).includes('Two'));
+    assert.ok(!JSON.stringify([working, done]).includes('PRIVATE-THOUGHT'));
+    fs.appendFileSync(c.file, '{"type":"user"');
+    assert.equal((await read()).live.window.incompleteTail, true);
+
+    const missing = (await get(createConversationTimelineHandler(session('22222222-2222-4333-8444-999999999995')))).body;
+    assert.equal(missing.live.status, 'unavailable');
+    assert.match(missing.live.reason, /Claude Code has not saved/);
+    assert.ok(!JSON.stringify(missing).includes('Copilot has'));
+  }],
+
+  ['a review gets the last complete answer', async () => {
+    const c = conversation();
+    c.add(user('Question'), assistant('m1', text('Answer')));
+    assert.deepEqual(await readLatestConversationAnswer(c.id), { content: 'Answer', question: 'Question' });
+    c.add(user('More'), assistant('m2', text('Working on it.'), 'tool_use'), assistant('m2', call('t1', 'Bash', {}), 'tool_use'));
+    assert.match((await readLatestConversationAnswer(c.id) as any).reason, /Wait for a complete AI answer/);
+    c.add(user('[Request interrupted by user]'));
+    const previous = await readLatestConversationAnswer(c.id) as any;
+    assert.deepEqual([previous.content, previous.question], ['Answer', 'Question']);
+    assert.match(previous.notice, /probably cancelled/);
+    fs.appendFileSync(c.file, '{"type":"assis');
+    assert.match((await readLatestConversationAnswer(c.id) as any).reason, /incomplete or unreadable/);
+    assert.equal((await readLatestConversationAnswer(c.id, -1) as any).content, 'Answer');
+  }],
+
+  ['a selected conversation reports its writes, and its sub-agents change the signature', async () => {
+    const c = conversation();
+    c.add(user('Go'));
+    let calls = 0;
+    const watcher = watchConversationSession(c.id, () => calls++, { cli: 'claude', debounceMs: 5 });
+    try {
+      for (let i = 0; i < 40 && !calls; i++) {
+        c.add(assistant(`m${i}`, text('More')));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.ok(calls > 0);
+    } finally {
+      watcher.close();
+    }
+    const before = claudeHistorySignature(c.id);
+    assert.equal(claudeHistorySignature(c.id), before);
+    c.agent('a1', { toolUseId: 't1' }, user('Look'));
+    assert.notEqual(claudeHistorySignature(c.id), before);
   }],
 
   ['a conversation open in a Claude process is live', async () => {

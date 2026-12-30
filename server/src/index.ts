@@ -82,7 +82,6 @@ import { createSystemRouter } from './system/system-admin';
 import {
   getCopilotEventLogSignature,
   getLiveSessionProcessId,
-  getSubagentSummary,
   isSessionTurnRunning,
   isSessionLive,
   type SubagentSummary,
@@ -129,6 +128,7 @@ import { documentsRouter, getDocument, createDocument, saveDocument } from './no
 import { startDocumentSources, stopDocumentSource } from './nodes/documents/document-sources';
 import { MarkdownFileError } from './nodes/documents/markdown-files';
 import { watchConversationSession } from './cli/conversation-watch';
+import { readSubagentSummary } from './cli/subagent-summary';
 import { createSessionActivityHandler, recordSessionActivity } from './nodes/sessions/session-activity';
 import { createSessionUsageHandler } from './nodes/sessions/session-usage';
 import { createPatrolHandler, createPatrolSettingsHandlers } from './agents/patrol';
@@ -472,18 +472,12 @@ const subagentSignatures = new Map<string, string>();
 const subagentSnapshots = new Map<string, ReturnType<typeof withSubagentPolicy>>();
 const copilotActivitySignatures = new Map<string, string>();
 
-function emptySubagentSummary(): SubagentSummary {
-  return { live: false, running: 0, completed: 0, failed: 0, subagents: [] };
-}
-
 function readSessionSubagents(session: SessionWithAgents) {
-  let summary: SubagentSummary = emptySubagentSummary();
-  if (session.copilot_session_id) {
-    try {
-      summary = getSubagentSummary(session.copilot_session_id);
-    } catch {
-      // A partially written external event log must not break state hydration.
-    }
+  let summary: SubagentSummary = { live: false, running: 0, completed: 0, failed: 0, subagents: [] };
+  try {
+    summary = readSubagentSummary(session);
+  } catch {
+    // A partially written external event log must not break state hydration.
   }
   return withSubagentPolicy(session.id, summary);
 }
@@ -1319,15 +1313,12 @@ app.get('/api/sessions/:id/worktree', (req, res) => {
   res.json(getWorktreeForSession(req.params.id));
 });
 
-// Sub-agents this session's Copilot process has spawned
+// Sub-agents this session's CLI has spawned
 app.get('/api/sessions/:id/subagents', (req, res) => {
   const session = getSession(req.params.id);
   if (!session) return res.status(404).json({ error: 'Not found' });
 
-  const summary = session.copilot_session_id
-    ? getSubagentSummary(session.copilot_session_id)
-    : { live: false, running: 0, completed: 0, failed: 0, subagents: [] };
-  res.json(withSubagentPolicy(session.id, summary));
+  res.json(withSubagentPolicy(session.id, readSubagentSummary(session)));
 });
 
 // Allowlist of sub-agent types a session may spawn (empty = unrestricted)
@@ -5137,6 +5128,7 @@ function handleWsMessage(ws: WebSocket, msg: any) {
       }
       scheduleSessionInvalidations('timeline', [session.id]);
     }, {
+      cli: sessionCli(session),
       onError: (error) => console.error('[conversation] Selected log watcher failed:', error.message),
     }));
     // Close the fetch/subscribe race with one refresh after installing the watch.
@@ -5199,10 +5191,9 @@ setInterval(() => {
       const processStatus = classifyProcesses(state.slice(3).split('|'), isListening(sessionId));
       let turnRunning = false;
       let runningSubagents = 0;
-      if (current.copilot_session_id && sessionCli(current) === 'claude') {
-        turnRunning = isClaudeTurnRunning(current.copilot_session_id);
-      } else if (current.copilot_session_id) {
-        turnRunning = isSessionTurnRunning(current.copilot_session_id);
+      if (current.copilot_session_id) {
+        turnRunning = sessionCli(current) === 'claude'
+          ? isClaudeTurnRunning(current.copilot_session_id) : isSessionTurnRunning(current.copilot_session_id);
         runningSubagents =
           subagentSnapshots.get(sessionId)?.running
           ?? readSessionSubagents(current).running;
@@ -5306,8 +5297,11 @@ setInterval(() => {
   for (const session of getAllSessions()) {
     if (sessionCli(session) !== 'claude' || !session.copilot_session_id) continue;
     seen.add(session.id);
-    const signature = claudeHistorySignature([session.copilot_session_id]);
-    if (claudeTranscriptSignatures.get(session.id) !== signature) {
+    const signature = claudeHistorySignature(session.copilot_session_id);
+    const updated = claudeTranscriptSignatures.get(session.id) !== signature;
+    // A sub-agent that stops without a word only shows by the time that passes.
+    if (updated || subagentSnapshots.get(session.id)?.running) broadcastSubagentSummary(session.id);
+    if (updated) {
       if (claudeTranscriptSignatures.has(session.id)) changed.push(session.id);
       claudeTranscriptSignatures.set(session.id, signature);
     }
@@ -5584,7 +5578,7 @@ async function pollWindowsManagedRuntime(sessionId: string): Promise<void> {
 
     let summary: ReturnType<typeof withSubagentPolicy>;
     try {
-      summary = withSubagentPolicy(session.id, getSubagentSummary(copilotId));
+      summary = withSubagentPolicy(session.id, readSubagentSummary({ ...session, copilot_session_id: copilotId }));
     } catch {
       return;
     }

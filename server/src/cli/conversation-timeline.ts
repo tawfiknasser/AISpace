@@ -3,8 +3,10 @@ import os from 'os';
 import path from 'path';
 import { TextDecoder } from 'util';
 import type { RequestHandler } from 'express';
+import { claudeConversationExists, readClaudeProgress } from './claude-history';
 import { buildContextBlocks } from './context-blocks';
-import { readConversationStore, type CopilotTurn } from './copilot-store';
+import { readConversationStore, type ConversationStoreSnapshot, type CopilotTurn } from './copilot-store';
+import { cliName, sessionCli, type SessionCli } from './session-cli';
 
 export const CONVERSATION_LIMITS = {
   maxReadBytes: 2 * 1024 * 1024,
@@ -234,15 +236,19 @@ function projectMessages(
   return messages;
 }
 
-async function readSelectedEvents(sessionId: string, stateDir: string, includeCompletionSummaries = false): Promise<{
-  live: LiveConversation; messages: RecordedMessage[];
-}> {
-  const live: LiveConversation = {
+function emptyLive(): LiveConversation {
+  return {
     scope: 'selected_session', status: 'empty', reason: null, messages: [],
     partial: false, truncated: false, warnings: [], limits: CONVERSATION_LIMITS,
     window: { fileBytes: null, readBytes: 0, startByte: 0, records: 0,
       malformedLines: 0, oversizedLines: 0, incompleteTail: false },
   };
+}
+
+async function readSelectedEvents(sessionId: string, stateDir: string, includeCompletionSummaries = false): Promise<{
+  live: LiveConversation; messages: RecordedMessage[];
+}> {
+  const live = emptyLive();
   let handle: fs.promises.FileHandle | undefined;
   const entries: Entry[] = [];
   try {
@@ -382,10 +388,36 @@ function unmatchedMessages(messages: RecordedMessage[], turns: CopilotTurn[], li
   return messages.filter((message) => message.content && !matched.has(message.id));
 }
 
+type LatestAnswer = { content: string; question: string; notice?: string } | { reason: string };
+
+const UNREADABLE_ANSWER = 'The latest session log has incomplete or unreadable records. No answer was guessed; try again after the turn finishes.';
+const UNFINISHED_ANSWER = 'Wait for a complete AI answer before starting a review.';
+const NO_ANSWER = 'No recorded AI answer is available yet. Finish a turn, then try again.';
+const PREVIOUS_ANSWER = 'The last turn has no complete answer (it was probably cancelled), so this review uses the previous complete answer.';
+
+const ANSWER_READERS: Record<SessionCli, (sessionId: string, quietForMs: number) => Promise<LatestAnswer>> = {
+  copilot: readCopilotAnswer,
+  claude: readClaudeAnswer,
+};
+
 /** Reviews need the actual last message, not the timeline's unmatched display fragments. */
-export async function readLatestConversationAnswer(sessionId: string, quietForMs = 60_000): Promise<
-  { content: string; question: string; notice?: string } | { reason: string }
-> {
+export async function readLatestConversationAnswer(
+  sessionId: string, quietForMs = 60_000, cli: SessionCli = claudeConversationExists(sessionId) ? 'claude' : 'copilot'
+): Promise<LatestAnswer> {
+  return ANSWER_READERS[cli](sessionId, quietForMs);
+}
+
+async function readClaudeAnswer(sessionId: string, quietForMs: number): Promise<LatestAnswer> {
+  const progress = readClaudeProgress(sessionId);
+  if (!progress) return { reason: NO_ANSWER };
+  const { answer, incomplete, modifiedMs, working } = progress;
+  if (incomplete && Date.now() - modifiedMs <= quietForMs) return { reason: UNREADABLE_ANSWER };
+  if (answer?.latest) return { content: answer.content, question: answer.question };
+  if (working) return { reason: UNFINISHED_ANSWER };
+  return answer ? { content: answer.content, question: answer.question, notice: PREVIOUS_ANSWER } : { reason: NO_ANSWER };
+}
+
+async function readCopilotAnswer(sessionId: string, quietForMs: number): Promise<LatestAnswer> {
   const stateDir = process.env.CLI_MANAGER_SESSION_STATE_DIR || path.join(os.homedir(), '.copilot', 'session-state');
   const stored = readConversationStore(sessionId);
   const { live, messages } = await readSelectedEvents(sessionId, stateDir, true);
@@ -401,7 +433,7 @@ export async function readLatestConversationAnswer(sessionId: string, quietForMs
     }
   } catch { quiet = false; }
   if ((live.window.incompleteTail && !quiet) || live.window.malformedLines || live.window.oversizedLines) {
-    return { reason: 'The latest session log has incomplete or unreadable records. No answer was guessed; try again after the turn finishes.' };
+    return { reason: UNREADABLE_ANSWER };
   }
   const user = last?.anchor ? messages.find((message) => message.id === last.anchor) : undefined;
   const recordedAt = instant(user?.timestamp ?? last?.timestamp);
@@ -420,16 +452,16 @@ export async function readLatestConversationAnswer(sessionId: string, quietForMs
       const prompt = previous.anchor ? messages.find((message) => message.id === previous.anchor) : undefined;
       return {
         content: previous.content, question: prompt?.content ?? '',
-        notice: 'The last turn has no complete answer (it was probably cancelled), so this review uses the previous complete answer.',
+        notice: PREVIOUS_ANSWER,
       };
     }
-    if (!quiet || !savedAnswer) return { reason: 'Wait for a complete AI answer before starting a review.' };
+    if (!quiet || !savedAnswer) return { reason: UNFINISHED_ANSWER };
   }
   if (!savedAnswer) {
     if (live.status === 'unavailable') {
       return { reason: 'Copilot has no readable recorded-message log or saved AI answer for this session.' };
     }
-    return { reason: 'No recorded AI answer is available yet. Finish a turn, then try again.' };
+    return { reason: NO_ANSWER };
   }
   return {
     content: savedAnswer.assistant_response!,
@@ -466,13 +498,55 @@ export async function readChatMessages(
   };
 }
 
+interface TimelineSource {
+  stored: ConversationStoreSnapshot;
+  live: LiveConversation;
+  /** What the saved turns do not show yet. */
+  pending: LiveConversationMessage[];
+}
+
 export async function readConversationTimeline(
   sessionId: string,
   stateDir = process.env.CLI_MANAGER_SESSION_STATE_DIR || path.join(os.homedir(), '.copilot', 'session-state')
 ) {
   const { live, messages } = await readSelectedEvents(sessionId, stateDir);
   const stored = readConversationStore(sessionId);
-  const pending = unmatchedMessages(messages, stored.turns, live);
+  return buildTimeline(sessionId, 'copilot', { stored, live, pending: unmatchedMessages(messages, stored.turns, live) });
+}
+
+/** Claude saves each reply at once, so only the turn it is working on is live. */
+async function readClaudeTimeline(sessionId: string) {
+  const live = emptyLive();
+  const progress = readClaudeProgress(sessionId);
+  const stored = readConversationStore(sessionId);
+  if (!progress) {
+    live.status = 'unavailable';
+    live.reason = claudeConversationExists(sessionId)
+      ? 'Claude Code\'s transcript of this conversation is not readable right now.'
+      : 'Claude Code has not saved this conversation yet.';
+    return buildTimeline(sessionId, 'claude', { stored: { ...stored, reason: live.reason }, live, pending: [] });
+  }
+  live.status = 'available';
+  if (progress.incomplete) {
+    live.window.incompleteTail = true;
+    warn(live, 'incomplete_tail', 'A partially written final record is awaiting a complete write.');
+  }
+  if (!progress.working) return buildTimeline(sessionId, 'claude', { stored, live, pending: [] });
+  return buildTimeline(sessionId, 'claude', {
+    stored: { ...stored, totalTurns: Math.max(0, stored.totalTurns - 1), turns: stored.turns.slice(0, -1) },
+    live,
+    pending: progress.messages.filter((message) => message.content.trim()).map((message) => ({
+      ...message, id: `live:${sessionId}:${message.id}`, state: 'recorded', truncated: false,
+    })),
+  });
+}
+
+const TIMELINE_READERS: Record<SessionCli, (sessionId: string) => ReturnType<typeof readConversationTimeline>> = {
+  copilot: (sessionId) => readConversationTimeline(sessionId),
+  claude: readClaudeTimeline,
+};
+
+function buildTimeline(sessionId: string, cli: SessionCli, { stored, live, pending }: TimelineSource) {
   if (pending.length > CONVERSATION_LIMITS.maxMessages) {
     warn(live, 'message_limit', 'Earlier unmatched messages exceed the live-message window.', true);
   }
@@ -499,7 +573,7 @@ export async function readConversationTimeline(
     totalTurns: stored.totalTurns,
     truncated,
     truncationReason: truncated
-      ? `Showing the latest ${stored.turns.length.toLocaleString()} of ${stored.totalTurns.toLocaleString()} turns. Earlier turns remain in Copilot's session store.`
+      ? `Showing the latest ${stored.turns.length.toLocaleString()} of ${stored.totalTurns.toLocaleString()} turns. Earlier turns remain in ${cli === 'copilot' ? "Copilot's session store" : `${cliName(cli)}'s transcript`}.`
       : null,
     blocks: buildContextBlocks(stored.turns),
     history: { status: stored.status, reason: stored.reason },
@@ -508,8 +582,8 @@ export async function readConversationTimeline(
 }
 
 export function createConversationTimelineHandler(
-  getSession: (id: string) => { copilot_session_id: string | null } | null,
-  load = readConversationTimeline
+  getSession: (id: string) => { cli?: SessionCli | null; copilot_session_id: string | null } | null,
+  load = (sessionId: string, cli: SessionCli) => TIMELINE_READERS[cli](sessionId)
 ): RequestHandler {
   return async (req, res, next) => {
     const id = String(req.params.id);
@@ -525,7 +599,7 @@ export function createConversationTimelineHandler(
     }
     const selected = session.copilot_session_id;
     try {
-      const result = await load(selected);
+      const result = await load(selected, sessionCli(session));
       if (getSession(id)?.copilot_session_id !== selected) {
         res.status(409).json({ error: 'The selected conversation changed while loading. Refresh to load its current history.' });
         return;
