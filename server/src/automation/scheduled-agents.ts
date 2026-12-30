@@ -14,7 +14,7 @@ import { claudeModelArgs, buildCopilotPermissionArgs, buildCopilotPluginArgs } f
 import type { PermissionMode } from '../nodes/sessions/sessions';
 import { dataRoot } from '../db/data-root';
 import { execOsascript } from '../system/mac-gui';
-import type { SessionCli } from '../cli/session-cli';
+import { cliName, type SessionCli } from '../cli/session-cli';
 
 export const SCHEDULED_AGENTS_DIR =
   process.env.CLI_MANAGER_SCHEDULED_AGENTS_DIR ||
@@ -77,6 +77,8 @@ export interface ScheduledAgentRunRow {
   read_at: string | null;
   delivery: string;
   copilot_session_id: string | null;
+  /** The CLI that ran it; only that CLI can continue the conversation. */
+  cli: SessionCli;
   cwd: string | null;
   /** The user's request when this run continues an earlier run's conversation. */
   prompt: string | null;
@@ -674,7 +676,7 @@ export interface AgentExecution {
   sessionId?: string;
   args: string[];
   cwd: string;
-  /** Extra environment for the Copilot process (for example the agent's AI Space token). */
+  /** Extra environment for the CLI process (for example the agent's AI Space token). */
   env?: Record<string, string>;
   signal: AbortSignal;
   onActivity: (text: string) => void;
@@ -777,7 +779,7 @@ export const executeWithCopilot: AgentExecutor = ({ cli, sessionId, args, cwd, e
       clearTimeout(forceKill);
       signal.removeEventListener('abort', abort);
       if (reason) return reject(new Error(reason));
-      if (spawnError) return reject(new Error(`Could not start ${cli === 'claude' ? 'Claude Code' : 'Copilot'}: ${spawnError.message}`));
+      if (spawnError) return reject(new Error(`Could not start ${cliName(cli)}: ${spawnError.message}`));
       try { resolve(reader.end()); }
       catch (error) {
         const detail = errors.trim() ? ` ${errors.trim().slice(-600)}` : '';
@@ -920,7 +922,7 @@ export interface SchedulerOptions {
   conversationBusy?: (copilotSessionId: string) => string | null;
   /** Extra prompt section for an agent (for example the release it follows), or null. */
   promptExtra?: (agentId: string) => string | null;
-  /** A space agent's AI Space identity for a run: env for the Copilot process and folders it may read. */
+  /** A space agent's AI Space identity for a run: env for the CLI process and folders it may read. */
   identity?: (agentId: string) => { env: Record<string, string>; dirs: string[] } | null;
   /** Sees every finished run and may return a cleaned report to store instead. */
   onRunFinished?: (run: { agentId: string; runId: string; status: RunStatus; report: string | null; error: string | null; finishedAt: string }) => string | null;
@@ -984,11 +986,12 @@ export function startRun(agentId: string, trigger: RunTrigger, followUp?: Follow
   const runId = uuid();
   const workFolder = followUp?.parent.cwd || agentWorkFolder(agent);
   const conversation = followUp?.parent.copilot_session_id ?? null;
+  const cli = followUp?.parent.cli ?? cliDefaults().cli;
   const db = getDb();
   db.prepare(`
-    INSERT INTO scheduled_agent_runs (id, agent_id, trigger, status, started_at, cwd, copilot_session_id, prompt, parent_run_id)
-    VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?)
-  `).run(runId, agentId, trigger, now.toISOString(), workFolder, conversation, followUp?.request ?? null, followUp?.parent.id ?? null);
+    INSERT INTO scheduled_agent_runs (id, agent_id, trigger, status, started_at, cwd, copilot_session_id, prompt, parent_run_id, cli)
+    VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)
+  `).run(runId, agentId, trigger, now.toISOString(), workFolder, conversation, followUp?.request ?? null, followUp?.parent.id ?? null, cli);
   if (wake) db.prepare('UPDATE scheduled_agent_runs SET woken_by = ? WHERE id = ?').run(wake.note, runId);
   const controller = new AbortController();
   const activity: string[] = [];
@@ -1021,7 +1024,6 @@ export function startRun(agentId: string, trigger: RunTrigger, followUp?: Follow
       let identity: { env: Record<string, string>; dirs: string[] } | null = null;
       try { identity = options.identity?.(agentId) ?? null; } catch (caught) { console.error('[scheduled-agents] identity hook failed:', caught); }
       const pluginDirs = resolvePluginDirs(parseJsonArray<string>(agent.plugin_keys));
-      const { cli } = cliDefaults();
       let args: string[];
       if (cli === 'claude') {
         args = buildClaudeBackgroundArgs({
@@ -1108,14 +1110,14 @@ export function startRun(agentId: string, trigger: RunTrigger, followUp?: Follow
 
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Ask the agent to continue a finished run: a new run in the same Copilot conversation. */
+/** Ask the agent to continue a finished run: a new run in the same conversation. */
 export function continueRun(runId: string, request: unknown): ScheduledAgentRunRow {
   const parent = getRun(runId);
   if (!parent) throw new ScheduledAgentError('Run not found.', 404);
   if (typeof request !== 'string' || !request.trim()) throw new ScheduledAgentError('Write what the agent should do next.');
   if (request.length > MAX_FOLLOW_UP) throw new ScheduledAgentError(`That request is too long (at most ${MAX_FOLLOW_UP} characters).`);
   if (!parent.copilot_session_id || !CONVERSATION_ID.test(parent.copilot_session_id)) {
-    throw new ScheduledAgentError('This run stopped before Copilot started, so there is no conversation to continue. Use Run now instead.', 409);
+    throw new ScheduledAgentError(`This run stopped before ${cliName(parent.cli)} started, so there is no conversation to continue. Use Run now instead.`, 409);
   }
   if (parent.status === 'running') throw new ScheduledAgentError('This run is still working. Wait for it to finish first.', 409);
   const busy = options.conversationBusy?.(parent.copilot_session_id);
@@ -1123,7 +1125,7 @@ export function continueRun(runId: string, request: unknown): ScheduledAgentRunR
   return startRun(parent.agent_id, 'manual', { parent, request: request.trim() });
 }
 
-/** True while a scheduled run is working in this Copilot conversation. */
+/** True while a scheduled run is working in this conversation. */
 export function isConversationRunning(copilotSessionId: string): boolean {
   return !!getDb().prepare("SELECT 1 FROM scheduled_agent_runs WHERE status = 'running' AND copilot_session_id = ? LIMIT 1")
     .get(copilotSessionId);

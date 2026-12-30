@@ -9,6 +9,7 @@ import { getWorkspaceDir } from '../nodes/sessions/session-workspace';
 import { getMachine, setSessionMachine } from '../machines/machines';
 import { HubError, MAX_INSTRUCTIONS, MAX_ROLE, MAX_TEAMMATES, addMember, createHub, getHub, listHubs, postToHub, updateHub, type HubView } from './hubs';
 import { findFreeSpot } from '../projects/map-space';
+import { sessionCli, type SessionCli } from '../cli/session-cli';
 
 /**
  * Agent teams, modeled on Claude Code agent teams: one lead session and a few
@@ -61,7 +62,7 @@ function projectFolder(value: unknown, remote = false): string | null {
 
 interface ModelChoice { model: string | null; effort: string | null }
 
-/** A model and reasoning effort from the form; empty means Copilot's default. */
+/** A model and reasoning effort from the form; empty means the CLI's default. */
 function modelChoice(model: unknown, effort: unknown, label: string): ModelChoice {
   const error = modelSettingsError(model, effort);
   if (error) throw new HubError(`${label}: ${error}`);
@@ -70,9 +71,13 @@ function modelChoice(model: unknown, effort: unknown, label: string): ModelChoic
 
 function newSession(
   name: string, tabId: string, posX: number, posY: number, mode: PermissionMode, folder: string | null,
-  choice?: ModelChoice, machineId: string | null = null,
+  choice?: ModelChoice, machineId: string | null = null, cli?: SessionCli,
 ): SessionWithAgents {
-  const session = createSession({ name, posX, posY, tabId, permissionMode: mode, noAskUser: true });
+  const session = createSession({
+    name, posX, posY, tabId, permissionMode: mode, noAskUser: true,
+    // Claude Code runs on this computer only, so a member on another machine runs Copilot.
+    cli: machineId ? 'copilot' : cli,
+  });
   // On another machine the folder is that machine's; each run there is given access to it.
   if (machineId) setSessionMachine(session.id, machineId, mode);
   else if (folder) setSessionAllowedDirs(session.id, [folder]);
@@ -87,7 +92,7 @@ export interface TeamInput {
   lead?: { name?: unknown; role?: unknown; instructions?: unknown; model?: unknown };
   /** Each: { name, role, instructions?, model? }. Instructions are read only by that member. */
   teammates?: unknown;
-  /** Model and reasoning effort for every member; a member's own model wins. Empty means Copilot's default. */
+  /** Model and reasoning effort for every member; a member's own model wins. Empty means the CLI's default. */
   model?: unknown; reasoningEffort?: unknown;
   requirePlanApproval?: unknown; checkCommand?: unknown; permissionMode?: unknown; start?: unknown;
   /** Put the team on this tab; without it the team gets a new tab. */
@@ -237,12 +242,12 @@ export function spawnTeammateSession(hub: { tabId: string | null; projectDir: st
   const lead = getSession(hub.leadSessionId);
   if (!lead || !hub.tabId) throw new HubError('The team has no project or lead.', 409);
   const mode = TEAM_MODES.includes(lead.permission_mode) ? lead.permission_mode : TEAM_DEFAULT_MODE;
-  // A teammate the lead adds works like the lead: same permissions, model, effort and machine.
+  // A teammate the lead adds works like the lead: same CLI, permissions, model, effort and machine.
   const machineId = lead.machine_id && getMachine(lead.machine_id) ? lead.machine_id : null;
   const own = modelChoice(model, undefined, 'Model').model;
   // The suggested spot under the group chat may already hold a card; move to the nearest free one.
   const spot = findFreeSpot({ tabId: hub.tabId, near: { x: hub.posX, y: hub.posY } }) ?? { posX: hub.posX, posY: hub.posY };
-  return newSession(name, hub.tabId, spot.posX, spot.posY, mode, hub.projectDir, { model: own ?? lead.model ?? null, effort: lead.reasoning_effort ?? null }, machineId).id;
+  return newSession(name, hub.tabId, spot.posX, spot.posY, mode, hub.projectDir, { model: own ?? lead.model ?? null, effort: lead.reasoning_effort ?? null }, machineId, sessionCli(lead)).id;
 }
 
 /** Run the team's quality check. Output is trimmed to the end, where errors usually are. */

@@ -2438,6 +2438,8 @@ app.post('/api/scheduled-agents/runs/:runId/open-session', (req, res) => {
     tabId: typeof tabId === 'string' ? tabId : undefined,
     permissionMode: agent.permission_mode,
     noAskUser: false,
+    // Only the CLI that ran it can continue its conversation.
+    cli: run.cli,
   });
   updateSession(session.id, { copilot_session_id: run.copilot_session_id });
   // The session works in its own AI Space folder; let it keep using the agent's folder too.
@@ -2508,6 +2510,8 @@ async function runTodo(todo: TodoRow): Promise<TodoFireResult> {
       tabId: todo.tab_id,
       permissionMode: todo.permission_mode ?? undefined,
       noAskUser: false,
+      // Claude Code runs on this computer only.
+      cli: todo.machine_id ? 'copilot' : undefined,
     });
     if (todo.machine_id) {
       setSessionMachine(session.id, todo.machine_id);
