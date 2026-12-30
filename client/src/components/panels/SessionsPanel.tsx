@@ -10,6 +10,7 @@ import {
 import { readUiPreference, writeUiPreference } from '../../lib/state/uiPersistence';
 import { folderPath } from '../../lib/graph/spaceTree';
 import IconButton from '../common/IconButton';
+import { sessionCliName } from '../../lib/sessions/sessionCli';
 import { matchesMedia, PHONE_QUERY } from '../../lib/state/responsive';
 import { isSessionContainer } from '../../types';
 
@@ -229,7 +230,7 @@ export default function SessionsPanel() {
             onChange={(e) => setFilters({ liveOnly: e.target.checked })}
             className="accent-indigo-500"
           />
-          Copilot attached only
+          AI attached only
         </label>
       </div>
 
@@ -294,7 +295,7 @@ export default function SessionsPanel() {
                 const branchTitle = session.branch
                   ? session.branch_source === 'linked_repo'
                     ? `Current branch of linked repo${session.branch_repository ? `: ${session.branch_repository}` : ''}`
-                    : `Branch recorded by Copilot${session.branch_repository ? `: ${session.branch_repository}` : ''}`
+                    : `Branch recorded by ${sessionCliName(session.cli)}${session.branch_repository ? `: ${session.branch_repository}` : ''}`
                   : undefined;
                 return (
                   <button
@@ -321,7 +322,7 @@ export default function SessionsPanel() {
                         </span>
                       )}
                       {summary?.live && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="Copilot attached" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title={`${sessionCliName(session.cli)} attached`} />
                       )}
                       {summary && summary.running > 0 && (
                         <span className="ml-auto text-[9px] text-green-400 shrink-0">

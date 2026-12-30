@@ -62,7 +62,7 @@ export const PATROL_CHECKS: { id: PatrolCheckId; label: string; hint: string }[]
   { id: 'waiting', label: 'Waiting for you', hint: 'Waits too long for your answer' },
   { id: 'progress', label: 'Progress', hint: 'Running, but nothing new for a long time' },
   { id: 'tools', label: 'Tool calls', hint: 'Many recent tool calls failed' },
-  { id: 'errors', label: 'Errors', hint: 'Recent Copilot errors' },
+  { id: 'errors', label: 'Errors', hint: 'Recent AI errors' },
   { id: 'messages', label: 'Messages', hint: 'Messages failed or stuck in the queue' },
   { id: 'settings', label: 'Settings', hint: 'Terminal needs a restart to use new settings' },
   { id: 'source', label: 'Document file sync', hint: 'A document cannot follow its file' },

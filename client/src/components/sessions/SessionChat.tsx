@@ -182,7 +182,7 @@ export default function SessionChat({ session }: { session: Session }) {
   const endedTurn = sentTurnEnded ? chat!.turn : null;
   const failedTurn = endedTurn?.status === 'failed' && endedTurn.error ? endedTurn : null;
   const stoppedTurn = endedTurn?.status === 'cancelled' ? endedTurn : null;
-  // A stopped turn may end before Copilot logs the prompt; still show what was sent.
+  // A stopped turn may end before the CLI logs the prompt; still show what was sent.
   const unloggedPrompt = endedTurn && sent && chat && !promptLanded(chat.messages, sent.prompt, sent.at) ? sent.prompt : null;
 
   const blocked = chat?.route === 'blocked';

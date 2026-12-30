@@ -4,6 +4,8 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useStore } from '../../lib/state/store';
+import { sessionCliName } from '../../lib/sessions/sessionCli';
+import type { SessionCli } from '../../types';
 import ActivityEventDetails from './ActivityEventDetails';
 import {
   activityStateLabel, fetchSessionActivity, formatActivityTime,
@@ -18,7 +20,7 @@ const KIND_ICON = {
   turn: Activity,
 };
 
-function EventRow({ event }: { event: ActivityEvent }) {
+function EventRow({ event, cli }: { event: ActivityEvent; cli?: SessionCli }) {
   const Icon = KIND_ICON[event.kind];
   const failed = event.state === 'failed';
   const active = event.state === 'running' || event.state === 'started';
@@ -48,7 +50,7 @@ function EventRow({ event }: { event: ActivityEvent }) {
         </div>
         {event.detail && <p className="mt-1 text-xs text-canvas-muted">{event.detail}</p>}
         <p className="mt-1 text-[10px] uppercase tracking-wide text-canvas-muted">
-          {event.source === 'copilot' ? 'Copilot event stream' : 'AI Space'}
+          {event.source === 'copilot' ? `${sessionCliName(cli)} event stream` : 'AI Space'}
         </p>
         <ActivityEventDetails event={event} />
       </div>
@@ -56,7 +58,7 @@ function EventRow({ event }: { event: ActivityEvent }) {
   );
 }
 
-export function ActivitySnapshot({ activity }: { activity: SessionActivity }) {
+export function ActivitySnapshot({ activity, cli }: { activity: SessionActivity; cli?: SessionCli }) {
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-canvas-border bg-canvas-bg px-4 py-3 text-xs text-canvas-muted">
@@ -72,7 +74,7 @@ export function ActivitySnapshot({ activity }: { activity: SessionActivity }) {
             {' '}{(activity.limits.maxDetailBytes / 1024).toLocaleString()} KiB of serialized details total (newest first).
             Structured previews are limited to {activity.limits.maxCollectionEntries} entries per collection,
             {' '}{activity.limits.maxDetailDepth} levels, and {activity.limits.maxNodesPerField} nodes per field.
-            Correlations and durations use only explicit records within the bounded Copilot read window.
+            Correlations and durations use only explicit records within the bounded {sessionCliName(cli)} read window.
             A matching event’s separate row may be outside the combined event limit.
           </p>
         )}
@@ -95,7 +97,7 @@ export function ActivitySnapshot({ activity }: { activity: SessionActivity }) {
         </p>
       ) : (
         <ol aria-label="Session activity, newest first" className="relative space-y-3 before:absolute before:bottom-3 before:left-[18px] before:top-3 before:w-px before:bg-canvas-border">
-          {activity.events.slice().reverse().map((event) => <EventRow key={event.id} event={event} />)}
+          {activity.events.slice().reverse().map((event) => <EventRow key={event.id} event={event} cli={cli} />)}
         </ol>
       )}
     </div>
@@ -126,7 +128,7 @@ export function ActivityLoadState({
   );
 }
 
-export default function SessionActivityView({ sessionId }: { sessionId: string }) {
+export default function SessionActivityView({ sessionId, cli }: { sessionId: string; cli?: SessionCli }) {
   const timelineRevision = useStore((state) => state.timelineInvalidations[sessionId] ?? 0);
   const realtimeEpoch = useStore((state) => state.realtimeEpoch);
   const [activity, setActivity] = useState<SessionActivity | null>(null);
@@ -181,7 +183,7 @@ export default function SessionActivityView({ sessionId }: { sessionId: string }
         </button>
       </div>
       <ActivityLoadState loading={loading} error={error} hasSnapshot={activity !== null} />
-      {activity && <ActivitySnapshot activity={activity} />}
+      {activity && <ActivitySnapshot activity={activity} cli={cli} />}
     </div>
   );
 }

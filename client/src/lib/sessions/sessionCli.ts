@@ -3,6 +3,8 @@ import type { SessionCli } from '../../types';
 interface SessionCliInfo {
   /** Product name, for choices and setup help. */
   label: string;
+  /** The same without its maker, for short texts. */
+  shortLabel: string;
   /** Name inside a sentence: "Claude is still working". */
   name: string;
   /** The program people type in a terminal. */
@@ -24,6 +26,7 @@ interface SessionCliInfo {
 export const SESSION_CLI_INFO: Record<SessionCli, SessionCliInfo> = {
   copilot: {
     label: 'GitHub Copilot CLI',
+    shortLabel: 'Copilot CLI',
     name: 'Copilot',
     command: 'copilot',
     description: 'Also runs on other connected computers.',
@@ -35,6 +38,7 @@ export const SESSION_CLI_INFO: Record<SessionCli, SessionCliInfo> = {
   },
   claude: {
     label: 'Claude Code',
+    shortLabel: 'Claude Code',
     name: 'Claude',
     command: 'claude',
     description: 'Runs on this computer. Install it and sign in first.',

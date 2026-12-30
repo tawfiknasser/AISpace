@@ -46,7 +46,7 @@ export interface Session {
   tab_id: string | null;
   /** Remote machine this session runs on; null runs on this computer. */
   machine_id?: string | null;
-  /** Copilot model for wakes and the terminal; null uses Copilot's default. */
+  /** Model for wakes and the terminal; null uses the CLI's default. */
   model?: string | null;
   reasoning_effort?: string | null;
   /** 1 when status-change notifications for this session are muted. */
@@ -1325,7 +1325,7 @@ export interface SessionUsageModel {
   total: number;
 }
 
-/** What a session's Copilot run has used so far (sub-agents included). */
+/** What a session has used so far (sub-agents included). */
 export interface SessionUsage {
   available: boolean;
   reason: string | null;

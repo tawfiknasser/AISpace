@@ -645,7 +645,7 @@ export interface CreateSessionRequest {
   noAskUser: boolean;
   /** Machine the session runs on; omitted or null for this computer. */
   machineId?: string | null;
-  /** The coding CLI; omitted means GitHub Copilot CLI. */
+  /** The coding CLI; omitted means the default CLI. */
   cli?: SessionCli;
 }
 
@@ -764,7 +764,7 @@ export async function setSessionNotificationsMuted(id: string, muted: boolean): 
   return body as Session;
 }
 
-/** Set the Copilot model (and optionally reasoning effort) a session uses; '' goes back to Copilot's default. */
+/** Set the model (and optionally reasoning effort) a session uses; '' goes back to its CLI's default. */
 export async function setSessionModel(id: string, settings: { model?: string; reasoning_effort?: string }): Promise<Session> {
   const res = await fetch(`${API}/api/sessions/${id}`, {
     method: 'PATCH',
@@ -1844,7 +1844,7 @@ export interface TeamInput {
   projectDir?: string;
   lead: { name: string; role: string; instructions?: string; model?: string };
   teammates: { name: string; role: string; instructions?: string; model?: string }[];
-  /** Model and reasoning effort for every member; leave out for Copilot's default. */
+  /** Model and reasoning effort for every member; leave out for the CLI's default. */
   model?: string;
   reasoningEffort?: string;
   requirePlanApproval: boolean;

@@ -16,7 +16,7 @@ function errorText(reason: unknown, fallback: string): string {
   return reason instanceof Error ? reason.message : fallback;
 }
 
-/** Attach and detach Copilot CLI plugins for one session, and manage the plugin library. */
+/** Attach and detach plugins for one session, and manage the plugin library. */
 export default function SessionPluginsSection({ session }: { session: Session }) {
   const library = useStore((state) => state.pluginLibrary);
   const realtimeEpoch = useStore((state) => state.realtimeEpoch);

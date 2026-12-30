@@ -1,4 +1,5 @@
-import type { PermissionMode } from '../../types';
+import type { PermissionMode, SessionCli } from '../../types';
+import { SESSION_CLI_INFO } from '../sessions/sessionCli';
 
 export type ScheduleKind = 'manual' | 'interval' | 'daily' | 'weekly';
 export type NotifyMode = 'when_needed' | 'always' | 'never';
@@ -41,7 +42,15 @@ export interface ScheduledRunDetail extends ScheduledRunSummary {
   activity: string[];
   delivery: Record<string, string>;
   copilotSessionId: string | null;
+  /** The CLI the run used; missing on older runs, which ran Copilot. */
+  cli?: SessionCli;
   cwd: string | null;
+}
+
+/** The terminal command that continues a run's conversation; null when it has none. */
+export function resumeCommand(run: Pick<ScheduledRunDetail, 'copilotSessionId' | 'cli' | 'cwd'>): string | null {
+  if (!run.copilotSessionId) return null;
+  return `cd ${JSON.stringify(run.cwd ?? '.')} && ${SESSION_CLI_INFO[run.cli ?? 'copilot'].command} --resume ${run.copilotSessionId}`;
 }
 
 export interface ScheduledAgent {
