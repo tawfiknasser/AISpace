@@ -20,7 +20,7 @@ import {
 import { claudeConversationExists, claudeHistorySignature, isClaudeTurnRunning, readClaudeChatMessages } from './cli/claude-history';
 import { cliDefaults } from './cli/cli-defaults';
 import { projectFolderNote } from './cli/claude-run';
-import { CLAUDE_REMOTE_UNSUPPORTED, CLI_LOCKED } from './cli/cli-support';
+import { CLAUDE_REMOTE_UNSUPPORTED, CLI_LOCKED, REMOTE_CLI } from './cli/cli-support';
 import { cliName, isSessionCli, sessionCli, type SessionCli } from './cli/session-cli';
 import { getAllAgents, createAgent, updateAgent, mergeAgents, deleteAgent, isMergeError, getSessionIdsUsingAgent } from './agents/agents';
 import {
@@ -839,7 +839,7 @@ app.post('/api/sessions', (req, res) => {
     permissionMode: permission_mode,
     noAskUser: no_ask_user === 1,
     // Claude Code runs on this computer only, so a remote session never gets it by default.
-    cli: cli ?? (typeof machine_id === 'string' ? 'copilot' : undefined),
+    cli: cli ?? (typeof machine_id === 'string' ? REMOTE_CLI : undefined),
   });
   if (typeof machine_id === 'string') {
     setSessionMachine(session.id, machine_id);
@@ -2509,8 +2509,7 @@ async function runTodo(todo: TodoRow): Promise<TodoFireResult> {
       tabId: todo.tab_id,
       permissionMode: todo.permission_mode ?? undefined,
       noAskUser: false,
-      // Claude Code runs on this computer only.
-      cli: todo.machine_id ? 'copilot' : undefined,
+      cli: todo.machine_id ? REMOTE_CLI : undefined,
     });
     if (todo.machine_id) {
       setSessionMachine(session.id, todo.machine_id);

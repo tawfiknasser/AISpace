@@ -20,7 +20,7 @@ const KIND_ICON = {
   turn: Activity,
 };
 
-function EventRow({ event, cli }: { event: ActivityEvent; cli?: SessionCli }) {
+function EventRow({ event }: { event: ActivityEvent }) {
   const Icon = KIND_ICON[event.kind];
   const failed = event.state === 'failed';
   const active = event.state === 'running' || event.state === 'started';
@@ -50,7 +50,7 @@ function EventRow({ event, cli }: { event: ActivityEvent; cli?: SessionCli }) {
         </div>
         {event.detail && <p className="mt-1 text-xs text-canvas-muted">{event.detail}</p>}
         <p className="mt-1 text-[10px] uppercase tracking-wide text-canvas-muted">
-          {event.source === 'copilot' ? `${sessionCliName(cli)} event stream` : 'AI Space'}
+          {event.source === 'manager' ? 'AI Space' : `${sessionCliName(event.source)} event stream`}
         </p>
         <ActivityEventDetails event={event} />
       </div>
@@ -97,7 +97,7 @@ export function ActivitySnapshot({ activity, cli }: { activity: SessionActivity;
         </p>
       ) : (
         <ol aria-label="Session activity, newest first" className="relative space-y-3 before:absolute before:bottom-3 before:left-[18px] before:top-3 before:w-px before:bg-canvas-border">
-          {activity.events.slice().reverse().map((event) => <EventRow key={event.id} event={event} cli={cli} />)}
+          {activity.events.slice().reverse().map((event) => <EventRow key={event.id} event={event} />)}
         </ol>
       )}
     </div>

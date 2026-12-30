@@ -1,4 +1,5 @@
 import { controlPlaneFetch as fetch } from '../api/localSecurity';
+import type { SessionCli } from '../../types';
 
 export type TimelineView = 'blocks' | 'live' | 'activity';
 export const DEFAULT_TIMELINE_VIEW: TimelineView = 'activity';
@@ -40,7 +41,7 @@ export type ActivityExecutionDetails =
 export interface ActivityEvent {
   id: string;
   sequence: number;
-  source: 'manager' | 'copilot';
+  source: 'manager' | SessionCli;
   kind: ActivityKind;
   timestamp: string;
   title: string;

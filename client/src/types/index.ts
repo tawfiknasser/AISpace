@@ -392,6 +392,7 @@ export interface InstructionSource {
   id: string;
   kind:
     | 'generated-copilot'
+    | 'generated-claude'
     | 'generated-agents'
     | 'repository-instructions'
     | 'repository-readme';

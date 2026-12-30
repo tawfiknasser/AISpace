@@ -152,7 +152,7 @@ async function flowWithoutCli() {
     flows.startFlow(flow.id);
     const only = () => flows.getFlow(flow.id)!.current_run!.node_runs[0];
     for (let i = 0; i < 100 && !only().error; i++) await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.match(only().error ?? '', new RegExp(`^Could not start ${name}.*ENOENT`));
+    assert.match(only().error ?? '', new RegExp(`^Could not start ${name}: install .* is on the PATH`));
   }
 }
 

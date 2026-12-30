@@ -30,7 +30,7 @@ function check(name: string, ok: boolean, detail = '') {
 }
 
 async function main() {
-  const session = createSession('Instruction source test');
+  const session = createSession({ name: 'Instruction source test', cli: 'copilot' });
   prepareSessionWorkspace(session.id, session.name);
 
   const instructions = 'x'.repeat(4500);

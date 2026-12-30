@@ -109,14 +109,14 @@ await check('live messages and activity name the CLI that wrote them', () => {
   assert.match(author(), /Copilot · Recorded live/);
   assert.match(author('claude'), /Claude · Recorded live/);
 
-  const activity = {
+  const activity = (cli: SessionCli) => ({
     linked: true, status: 'available', partial: false, truncated: false, warnings: [], privacyNotice: '',
     limits: { maxEvents: 1, maxReadBytes: 1048576, maxFieldChars: 1, maxDetailBytes: 1024 },
-    events: [{ id: 'e', sequence: 1, source: 'copilot', kind: 'turn', timestamp: '2026-01-01T12:00:00Z', title: 'Turn', detail: '', state: 'completed', toolName: null }],
-  } as unknown as SessionActivity;
-  const events = (cli?: SessionCli) => renderToStaticMarkup(<ActivitySnapshot activity={activity} cli={cli} />);
-  assert.match(events(), /Copilot event stream/);
-  assert.match(events(), /bounded Copilot read window/);
+    events: [{ id: 'e', sequence: 1, source: cli, kind: 'turn', timestamp: '2026-01-01T12:00:00Z', title: 'Turn', detail: '', state: 'completed', toolName: null }],
+  }) as unknown as SessionActivity;
+  const events = (cli: SessionCli) => renderToStaticMarkup(<ActivitySnapshot activity={activity(cli)} cli={cli} />);
+  assert.match(events('copilot'), /Copilot event stream/);
+  assert.match(events('copilot'), /bounded Copilot read window/);
   assert.match(events('claude'), /Claude event stream/);
   assert.match(events('claude'), /bounded Claude read window/);
 

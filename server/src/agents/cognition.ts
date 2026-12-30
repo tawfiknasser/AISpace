@@ -29,6 +29,7 @@ import { agentChannels, isMessageDeliveryRunning } from '../teamwork/messaging';
 import { hubsForSession } from '../teamwork/hubs';
 import { hasRemoteJob, listMachines, MachineError, setSessionMachine } from '../machines/machines';
 import { workerReadiness } from '../nodes/sessions/worker-readiness';
+import { REMOTE_CLI } from '../cli/cli-support';
 import { sessionCli, type SessionCli } from '../cli/session-cli';
 
 export class CognitionError extends Error {
@@ -138,8 +139,7 @@ function workerBusy(node: SessionWithAgents): boolean {
 
 /** The CLI a new worker runs: its owner's, where that can run. */
 function workerCli(owner: SessionWithAgents, machineId: unknown): SessionCli | undefined {
-  // Claude Code runs on this computer only.
-  if (typeof machineId === 'string') return 'copilot';
+  if (typeof machineId === 'string') return REMOTE_CLI;
   // A scheduled agent's runs use the default CLI, whatever its identity was created with.
   return owner.scheduled_agent_id ? undefined : sessionCli(owner);
 }

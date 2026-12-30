@@ -1,5 +1,5 @@
 import { buildClaudeBackgroundArgs } from '../cli/claude-run';
-import { cliName } from '../cli/session-cli';
+import { cliStartError } from '../cli/session-cli';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -1379,7 +1379,7 @@ async function executeCopilotNode(
         inputPath,
         outputPath: null,
         errorPath,
-        error: stopReason ?? `Could not start ${cliName(session.cli)}: ${error.message}`,
+        error: stopReason ?? cliStartError(session.cli, error),
       });
     });
     child.on('close', (code) => {

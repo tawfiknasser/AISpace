@@ -12,7 +12,7 @@ import { isClaudeTurnRunning } from '../cli/claude-history';
 import { createClaudeOutputReader } from '../cli/claude-run';
 import { cliDefaults } from '../cli/cli-defaults';
 import { CLAUDE_MODEL_ALIASES, isClaudeModel } from '../cli/cli-support';
-import { cliName, sessionCli, SESSION_CLI_NAMES, type SessionCli } from '../cli/session-cli';
+import { cliName, cliStartError, sessionCli, SESSION_CLI_NAMES, type SessionCli } from '../cli/session-cli';
 import { claudeModelArgs } from '../nodes/sessions/terminal-status';
 import { getDocument, saveDocument } from '../nodes/documents/documents';
 import { managedMarkdownPath, readManagedMarkdown, openManagedMarkdown, MarkdownFileError } from '../nodes/documents/markdown-files';
@@ -775,7 +775,7 @@ export async function executeReview(prompt: string, signal: AbortSignal, options
         clearTimeout(forceKill);
         signal.removeEventListener('abort', abort);
         if (reason || spawnError || code !== 0) {
-          reject(new Error(reason ?? spawnError?.message ?? reader.failure?.() ?? `${cliName(cli)} exited with code ${code}: ${errors || 'No error details.'}`));
+          reject(new Error(reason ?? (spawnError && cliStartError(cli, spawnError)) ?? reader.failure?.() ?? `${cliName(cli)} exited with code ${code}: ${errors || 'No error details.'}`));
         } else {
           try { resolve(reader.end()); }
           catch (error) { reject(error); }

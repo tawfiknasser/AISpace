@@ -14,7 +14,7 @@ import { claudeModelArgs, buildCopilotPermissionArgs, buildCopilotPluginArgs } f
 import type { PermissionMode } from '../nodes/sessions/sessions';
 import { dataRoot } from '../db/data-root';
 import { execOsascript } from '../system/mac-gui';
-import { cliName, type SessionCli } from '../cli/session-cli';
+import { cliName, cliStartError, type SessionCli } from '../cli/session-cli';
 
 export const SCHEDULED_AGENTS_DIR =
   process.env.CLI_MANAGER_SCHEDULED_AGENTS_DIR ||
@@ -782,7 +782,7 @@ export const executeWithCopilot: AgentExecutor = ({ cli, sessionId, args, cwd, e
       clearTimeout(forceKill);
       signal.removeEventListener('abort', abort);
       if (reason) return reject(new Error(reason));
-      if (spawnError) return reject(new Error(`Could not start ${cliName(cli)}: ${spawnError.message}`));
+      if (spawnError) return reject(new Error(cliStartError(cli, spawnError)));
       try { resolve(reader.end()); }
       catch (error) {
         const detail = errors.trim() ? ` ${errors.trim().slice(-600)}` : '';

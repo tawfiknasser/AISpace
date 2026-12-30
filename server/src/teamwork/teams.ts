@@ -9,6 +9,7 @@ import { getWorkspaceDir } from '../nodes/sessions/session-workspace';
 import { getMachine, setSessionMachine } from '../machines/machines';
 import { HubError, MAX_INSTRUCTIONS, MAX_ROLE, MAX_TEAMMATES, addMember, createHub, getHub, listHubs, postToHub, updateHub, type HubView } from './hubs';
 import { findFreeSpot } from '../projects/map-space';
+import { REMOTE_CLI } from '../cli/cli-support';
 import { sessionCli, type SessionCli } from '../cli/session-cli';
 
 /**
@@ -75,8 +76,7 @@ function newSession(
 ): SessionWithAgents {
   const session = createSession({
     name, posX, posY, tabId, permissionMode: mode, noAskUser: true,
-    // Claude Code runs on this computer only, so a member on another machine runs Copilot.
-    cli: machineId ? 'copilot' : cli,
+    cli: machineId ? REMOTE_CLI : cli,
   });
   // On another machine the folder is that machine's; each run there is given access to it.
   if (machineId) setSessionMachine(session.id, machineId, mode);

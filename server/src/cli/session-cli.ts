@@ -26,6 +26,14 @@ export function sessionCli(session: { cli?: SessionCli | null } | null | undefin
   return session?.cli ?? 'copilot';
 }
 
+/** Why the CLI's process could not start, in words that say what to do. */
+export function cliStartError(cli: SessionCli | null | undefined, error: NodeJS.ErrnoException): string {
+  const { label, name, command } = SESSION_CLI_NAMES[cli ?? 'copilot'];
+  return error.code === 'ENOENT'
+    ? `Could not start ${name}: install ${label} and make sure \`${command}\` is on the PATH AI Space runs with.`
+    : `Could not start ${name}: ${error.message}`;
+}
+
 /** The CLI's name inside a sentence, for messages about one session. */
 export function cliName(cli: SessionCli | null | undefined): string {
   return SESSION_CLI_NAMES[cli ?? 'copilot'].name;
