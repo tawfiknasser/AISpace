@@ -37,6 +37,7 @@ export const PREF_KEYS = {
   reduceMotion: 'ai-space.reduceMotion',
   mapMode: 'ai-space.mapMode',
   patrol: 'ai-space.patrol',
+  patrolSilent: 'ai-space.patrolSilent',
 } as const;
 
 /** Fired on window when a setting changes, so open views can pick it up without a reload. */

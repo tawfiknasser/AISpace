@@ -760,6 +760,41 @@ export interface MessagingState {
   docFolders?: DocFolder[];
   /** External sources (web pages, repositories, APIs) with the sessions they are connected to. */
   sources?: SourceNode[];
+  /** Shared TODO nodes with their items. Separate from the user's own to-do list. */
+  todoLists?: TodoListNode[];
+}
+
+export type TodoListItemStatus = 'open' | 'in_progress' | 'done';
+
+export interface TodoListItem {
+  id: string;
+  list_id: string;
+  title: string;
+  notes: string;
+  status: TodoListItemStatus;
+  owner_session_id: string | null;
+  owner_name: string | null;
+  added_by: string;
+  created_at: string;
+  updated_at: string;
+  done_at: string | null;
+}
+
+/** A shared checklist on the map. The sessions it is connected to read it and work through it. */
+export interface TodoListNode {
+  id: string;
+  tab_id: string | null;
+  name: string;
+  description: string;
+  position_x: number;
+  position_y: number;
+  card_size: CardSize | null;
+  card_color: CardColor | null;
+  created_by_session_id: string | null;
+  created_at: string;
+  updated_at: string;
+  links: { list_id: string; session_id: string; session_name: string; created_at: string }[];
+  items: TodoListItem[];
 }
 
 export type SourceKind = 'web' | 'repo' | 'api' | 'other';

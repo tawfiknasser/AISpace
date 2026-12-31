@@ -4,8 +4,8 @@ import { ChevronDown, ChevronRight, Pause, Play, Rocket, Settings2 } from 'lucid
 import { fetchPatrolReport, fetchPatrolSettings, savePatrolSettings } from '../../lib/api/api';
 import type { MapNode3D, Point3D } from '../../lib/graph/map3d';
 import {
-  DEFAULT_PATROL_SETTINGS, PATROL_CHECKS, PATROL_LIMIT_FIELDS, PATROL_PREF_KEY, VERDICT_LOOK, nextPatrolTarget,
-  readPatrolPref, tallyReports, type PatrolReport, type PatrolSettings, type PatrolStop,
+  DEFAULT_PATROL_SETTINGS, PATROL_CHECKS, PATROL_LIMIT_FIELDS, PATROL_PREF_KEY, PATROL_SILENT_PREF_KEY, VERDICT_LOOK,
+  flightMs, nextPatrolTarget, readPatrolPref, readPatrolSilentPref, tallyReports, type PatrolReport, type PatrolSettings, type PatrolStop,
 } from '../../lib/graph/patrol';
 
 export const SCAN_COLOR = '#67e8f9';
@@ -17,6 +17,11 @@ export interface PatrolResult { id: string; verdict: PatrolReport['verdict']; at
 export interface Patrol {
   enabled: boolean;
   setEnabled: (on: boolean) => void;
+  /** Silent: nodes are still checked, but no ship, badges or counts show on the map. */
+  silent: boolean;
+  setSilent: (on: boolean) => void;
+  /** True when the map may show the ship and its findings. */
+  visible: boolean;
   leg: PatrolLeg | null;
   reports: ReadonlyMap<string, PatrolReport>;
   lastResult: PatrolResult | null;
@@ -41,7 +46,8 @@ export function hoverPoint(node: MapNode3D): Point3D {
  * first, then the one checked longest ago.
  */
 export function usePatrol(nodes: MapNode3D[], viewKey: string): Patrol {
-  const [enabled, setEnabledState] = useState(readPatrolPref);
+  const [enabled, setEnabledState] = useState(() => readPatrolPref());
+  const [silent, setSilentState] = useState(() => readPatrolSilentPref());
   const [leg, setLeg] = useState<PatrolLeg | null>(null);
   const [reports, setReports] = useState<Map<string, PatrolReport>>(() => new Map());
   const [lastResult, setLastResult] = useState<PatrolResult | null>(null);
@@ -91,9 +97,15 @@ export function usePatrol(nodes: MapNode3D[], viewKey: string): Patrol {
     setEnabledState(on);
     try { localStorage.setItem(PATROL_PREF_KEY, on ? 'on' : 'off'); } catch { /* private mode */ }
   }, []);
+  const setSilent = useCallback((on: boolean) => {
+    setSilentState(on);
+    try { localStorage.setItem(PATROL_SILENT_PREF_KEY, on ? 'on' : 'off'); } catch { /* private mode */ }
+  }, []);
   useEffect(() => {
     const onPrefs = (event: Event) => {
-      if ((event as CustomEvent<{ key: string }>).detail?.key === PATROL_PREF_KEY) setEnabledState(readPatrolPref());
+      const key = (event as CustomEvent<{ key: string }>).detail?.key;
+      if (key === PATROL_PREF_KEY) setEnabledState(readPatrolPref());
+      if (key === PATROL_SILENT_PREF_KEY) setSilentState(readPatrolSilentPref());
     };
     window.addEventListener(PREFS_CHANGED_EVENT, onPrefs);
     return () => window.removeEventListener(PREFS_CHANGED_EVENT, onPrefs);
@@ -120,6 +132,13 @@ export function usePatrol(nodes: MapNode3D[], viewKey: string): Patrol {
       });
   }, [pickNext]);
 
+  // The ship reports its own arrival. In silent mode no ship is drawn, so a timer does it.
+  useEffect(() => {
+    if (!enabled || !silent || leg?.phase !== 'flying') return;
+    const timer = window.setTimeout(() => arrive(leg.id), flightMs(0, settings.speed));
+    return () => window.clearTimeout(timer);
+  }, [enabled, silent, leg, arrive, settings.speed]);
+
   const saveSettings = useCallback(async (next: PatrolSettings) => {
     if (!viewKey) throw new Error('Open a project first.');
     const saved = await savePatrolSettings(viewKey, next);
@@ -135,7 +154,7 @@ export function usePatrol(nodes: MapNode3D[], viewKey: string): Patrol {
       : current));
   }, [viewKey]);
 
-  return { enabled, setEnabled, leg, reports, lastResult, error, shipAt, arrive, settings, canSaveSettings: !!viewKey, saveSettings };
+  return { enabled, setEnabled, silent, setSilent, visible: enabled && !silent, leg, reports, lastResult, error, shipAt, arrive, settings, canSaveSettings: !!viewKey, saveSettings };
 }
 
 /** Names of the nodes the ship can visit, and how many need a look or have a problem. */
@@ -157,27 +176,36 @@ export function usePatrolSummary(patrol: Patrol, nodes: MapNode3D[]) {
   return { names, tally };
 }
 
-/** The map button that opens the Patrol panel, with counts of what the ship found. */
-export function PatrolButton({ patrol, tally, open, onClick, className }: {
+/** The round button beside the captain that opens the Patrol panel, with a count of what the ship found. */
+export function PatrolButton({ patrol, tally, open, onClick }: {
   patrol: Patrol;
   tally: { attention: number; problem: number };
   open: boolean;
   onClick: () => void;
-  className: string;
 }) {
+  const count = patrol.visible ? tally.problem || tally.attention : 0;
   return (
     <button
       type="button"
       data-patrol-open=""
-      aria-pressed={open}
+      aria-label="Patrol"
+      aria-expanded={open}
       onClick={onClick}
-      className={`${className} ${patrol.enabled ? '!text-cyan-300' : ''}`}
-      title="The patrol ship flies from node to node and checks that each session works well"
+      className={`pointer-events-auto relative flex h-10 w-10 items-center justify-center rounded-full border bg-canvas-surface/95 shadow-lg backdrop-blur-sm transition ${patrol.visible
+        ? 'border-cyan-300/50 text-cyan-300 hover:border-cyan-300'
+        : 'border-canvas-border text-canvas-muted hover:border-cyan-300/60 hover:text-canvas-text'}`}
+      title="Patrol: checks that each session works well. Off until you start it."
     >
-      <Rocket size={12} />
-      Patrol
-      {tally.problem > 0 && <span data-patrol-count="problem" className="rounded-full bg-rose-400 px-1 text-[9px] font-bold text-slate-950">{tally.problem}</span>}
-      {tally.attention > 0 && <span data-patrol-count="attention" className="rounded-full bg-amber-300 px-1 text-[9px] font-bold text-slate-950">{tally.attention}</span>}
+      <Rocket size={18} />
+      {count > 0 && (
+        <span
+          data-patrol-count={tally.problem ? 'problem' : 'attention'}
+          title={`${tally.problem} with a problem, ${tally.attention} to look at`}
+          className={`absolute -right-1 -top-1 min-w-4 rounded-full px-1 text-center text-[9px] font-bold leading-4 text-slate-950 ${tally.problem ? 'bg-rose-400' : 'bg-amber-300'}`}
+        >
+          {count}
+        </span>
+      )}
     </button>
   );
 }
@@ -263,6 +291,7 @@ export function PatrolPanel({ patrol, names, onOpen, onClose }: {
         <div data-patrol-status="" className="text-canvas-text">
           {!patrol.enabled ? 'Parked. Press Start to check your sessions.'
             : !target ? 'Nothing to check on this map.'
+              : patrol.silent ? 'Checking quietly. Nothing shows on the map.'
               : patrol.leg?.phase === 'scanning' ? <>Scanning <b>{target}</b>…</> : <>Flying to <b>{target}</b>…</>}
         </div>
         <div className="flex gap-3" data-patrol-tally="">
@@ -273,6 +302,10 @@ export function PatrolPanel({ patrol, names, onOpen, onClose }: {
             </span>
           ))}
         </div>
+        <label className="flex items-center gap-1.5" title="Keep checking, but show no ship, badges or counts on the map">
+          <input type="checkbox" data-patrol-silent="" checked={patrol.silent} onChange={(event) => patrol.setSilent(event.target.checked)} />
+          <span><span className="text-canvas-text">Silent mode</span> · results show only here</span>
+        </label>
         {patrol.error && <div role="alert" className="text-rose-300">Last check failed: {patrol.error}</div>}
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto p-1">

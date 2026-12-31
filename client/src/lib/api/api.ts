@@ -6,7 +6,7 @@ import type {
   ProjectTemplate, RealtimeState, TabCloseAction, TabCloseResult, TabFolder,
   MessageChannel, MessageChannelDirection, MessageDelivery, SessionMessage, MessageHub, HubPost, SessionChat,
   WorkQueue, Trigger, TriggerKind, TriggerConfig, CardSize, CardColor,
-  DatabaseNode, DatabaseSchema, DatabaseQueryResult, FunctionNode, FunctionRunResult, DocFolder, SourceNode, SourceKind,
+  DatabaseNode, DatabaseSchema, DatabaseQueryResult, FunctionNode, FunctionRunResult, DocFolder, SourceNode, SourceKind, TodoListNode, TodoListItemStatus,
   RemoteDatabase, RemoteEngine, RemoteAuth, RemoteTls,
   CodespaceSummary, Machine, MachinePairing, RemoteAccessStatus, GraphEvent, SessionSkill, SessionUsage,
 } from '../../types';
@@ -1711,6 +1711,50 @@ export async function setSourceLink(id: string, sessionId: string): Promise<Sour
 
 export async function removeSourceLink(id: string, sessionId: string): Promise<SourceNode> {
   return checkedJson(await fetch(sourceUrl(id, `/links/${encodeURIComponent(sessionId)}`), messagingJson('DELETE')));
+}
+
+// --- TODO nodes (shared by sessions; the user's own to-do list is separate) ---
+
+const todoListUrl = (id: string, rest = '') => `${API}/api/todo-lists/${encodeURIComponent(id)}${rest}`;
+const todoListItemUrl = (id: string, itemId: string) => todoListUrl(id, `/items/${encodeURIComponent(itemId)}`);
+
+export async function createTodoList(input: { name: string; tabId: string | null; posX: number; posY: number }): Promise<TodoListNode> {
+  return checkedJson(await fetch(`${API}/api/todo-lists`, messagingJson('POST', { ...input, tabId: input.tabId ?? undefined })));
+}
+
+export type TodoListPatch = {
+  name?: string; description?: string;
+  posX?: number; posY?: number; card_size?: CardSize | null; card_color?: CardColor | null;
+};
+
+export async function updateTodoList(id: string, patch: TodoListPatch): Promise<TodoListNode> {
+  return checkedJson(await fetch(todoListUrl(id), messagingJson('PATCH', patch)));
+}
+
+export async function deleteTodoList(id: string): Promise<void> {
+  await checkedJson(await fetch(todoListUrl(id), messagingJson('DELETE')));
+}
+
+export async function setTodoListLink(id: string, sessionId: string): Promise<TodoListNode> {
+  return checkedJson(await fetch(todoListUrl(id, '/links'), messagingJson('POST', { sessionId })));
+}
+
+export async function removeTodoListLink(id: string, sessionId: string): Promise<TodoListNode> {
+  return checkedJson(await fetch(todoListUrl(id, `/links/${encodeURIComponent(sessionId)}`), messagingJson('DELETE')));
+}
+
+export async function addTodoListItem(id: string, title: string): Promise<TodoListNode> {
+  return checkedJson(await fetch(todoListUrl(id, '/items'), messagingJson('POST', { title })));
+}
+
+export async function updateTodoListItem(
+  id: string, itemId: string, patch: { title?: string; notes?: string; status?: TodoListItemStatus },
+): Promise<TodoListNode> {
+  return checkedJson(await fetch(todoListItemUrl(id, itemId), messagingJson('PATCH', patch)));
+}
+
+export async function deleteTodoListItem(id: string, itemId: string): Promise<TodoListNode> {
+  return checkedJson(await fetch(todoListItemUrl(id, itemId), messagingJson('DELETE')));
 }
 
 // --- Trigger nodes ---

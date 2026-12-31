@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { flightMs, nextPatrolTarget, readPatrolPref, tallyReports } from '../src/lib/graph/patrol';
+import { flightMs, nextPatrolTarget, readPatrolPref, readPatrolSilentPref, tallyReports } from '../src/lib/graph/patrol';
 
 const stops = [
   { id: 'far', at: { x: 20, y: 0, z: 0 } },
@@ -22,8 +22,10 @@ assert.ok(flightMs(10, 'slow') > flightMs(10) && flightMs(10) > flightMs(10, 'fa
 const report = (verdict: 'healthy' | 'attention' | 'problem') => ({ session_id: verdict, name: '', kind: 'session' as const, verdict, summary: '', checks: [], checked_at: '' });
 assert.deepEqual(tallyReports([report('healthy'), report('problem'), report('problem')]), { healthy: 1, attention: 0, problem: 2 });
 
-assert.equal(readPatrolPref({ getItem: () => null }), true, 'the patrol flies by default');
-assert.equal(readPatrolPref({ getItem: () => 'off' }), false);
+assert.equal(readPatrolPref({ getItem: () => null }), false, 'the patrol is off by default');
+assert.equal(readPatrolPref({ getItem: () => 'on' }), true);
+assert.equal(readPatrolSilentPref({ getItem: (key: string) => (key === 'ai-space.patrol' ? 'on' : null) }), false, 'turning the patrol on does not make it silent');
+assert.equal(readPatrolSilentPref({ getItem: (key: string) => (key === 'ai-space.patrolSilent' ? 'on' : null) }), true);
 
 console.log('patrol tests passed');
 

@@ -1,7 +1,7 @@
 import type { ScheduledAgent } from '../projects/scheduledAgents';
 import type { Todo } from '../projects/todos';
 import { create } from 'zustand';
-import type { Machine, MessagingState, MessageHub, WorkQueue, DatabaseNode, FunctionNode, SourceNode, DocFolder, Trigger, AgentFlow, Session, Agent, ContextLink, SubagentSummary, Container, MemoryEntry, Tab, TabFolder, Skill, PluginSource, Injector, Repo, ProjectTemplate, CustomDefinitionTemplate, CustomDefinitionEditor, TabCloseResult, RealtimeState, GraphEvent } from '../../types';
+import type { Machine, MessagingState, MessageHub, WorkQueue, DatabaseNode, FunctionNode, SourceNode, TodoListNode, DocFolder, Trigger, AgentFlow, Session, Agent, ContextLink, SubagentSummary, Container, MemoryEntry, Tab, TabFolder, Skill, PluginSource, Injector, Repo, ProjectTemplate, CustomDefinitionTemplate, CustomDefinitionEditor, TabCloseResult, RealtimeState, GraphEvent } from '../../types';
 import {
   enqueueBoundedNotification, enqueueAgentGraphNotification, reconcileSessionStatusSnapshot,
   meetsNotificationLevel, persistNotificationLevel, readNotificationLevel,
@@ -15,6 +15,7 @@ import {
   resolveActiveTabId,
 } from './uiPersistence';
 
+export type SessionsPanelTab = 'sessions' | 'messages';
 export type SessionGrouping = 'none' | 'container' | 'status' | 'agent' | 'relations';
 export type RightPanelKind =
   | 'session-context'
@@ -22,7 +23,6 @@ export type RightPanelKind =
   | 'memory'
   | 'project-settings'
   | 'agent-flow'
-  | 'messages'
   | 'machines'
   | 'todos'
   | 'hub'
@@ -31,6 +31,7 @@ export type RightPanelKind =
   | 'database'
   | 'function'
   | 'source'
+  | 'todoList'
   | 'scheduled-agent'
   | 'space-log';
 
@@ -85,7 +86,7 @@ interface AppState {
   machines: Machine[];
   /** Bumped by realtime machine updates, so open views can re-read related status. */
   machinesRevision: number;
-  /** Session the Messages panel is focused on; null shows the whole project. */
+  /** Session the Messages tab is focused on; null shows the whole project. */
   messagesSessionId: string | null;
   activeSessionId: string | null;
   activeContainerId: string | null;
@@ -153,6 +154,8 @@ interface AppState {
   releasesAttention: number;
 
   sessionsPanelOpen: boolean;
+  /** What the left panel lists: the sessions, or the messages between them. */
+  sessionsPanelTab: SessionsPanelTab;
   filters: SessionFilters;
   grouping: SessionGrouping;
   /** Bumped to ask the canvas to centre on activeSessionId. */
@@ -198,6 +201,8 @@ interface AppState {
   upsertFunction: (fn: FunctionNode) => void;
   upsertSource: (source: SourceNode) => void;
   removeSource: (id: string) => void;
+  upsertTodoList: (todoList: TodoListNode) => void;
+  removeTodoList: (id: string) => void;
   /** Apply a document folder returned by the server, or drop one by id. */
   upsertDocFolder: (folder: DocFolder) => void;
   removeDocFolder: (id: string) => void;
@@ -214,7 +219,7 @@ interface AppState {
   bumpSessionSkills: (sessionIds: string[]) => void;
   setTodos: (todos: Todo[]) => void;
   openMessages: (sessionId: string | null) => void;
-  closeMessages: () => void;
+  setSessionsPanelTab: (tab: SessionsPanelTab) => void;
   hubId: string | null;
   openHub: (hubId: string) => void;
   closeHub: () => void;
@@ -230,6 +235,9 @@ interface AppState {
   sourceId: string | null;
   openSource: (sourceId: string) => void;
   closeSource: () => void;
+  todoListId: string | null;
+  openTodoList: (todoListId: string) => void;
+  closeTodoList: () => void;
   /** Where a new card should go: the middle of what the map shows now. Set by the map; null when no map is shown. */
   mapCenterSpot: ((size?: { width: number; height: number }, avoid?: boolean) => { posX: number; posY: number }) | null;
   setMapCenterSpot: (getter: ((size?: { width: number; height: number }, avoid?: boolean) => { posX: number; posY: number }) | null) => void;
@@ -315,6 +323,7 @@ export const useStore = create<AppState>((set, get) => ({
   databaseId: null,
   functionId: null,
   sourceId: null,
+  todoListId: null,
   mapCenterSpot: null,
   triggerId: null,
   activeSessionId: null,
@@ -385,6 +394,7 @@ export const useStore = create<AppState>((set, get) => ({
   releasesAttention: 0,
 
   sessionsPanelOpen: false,
+  sessionsPanelTab: 'sessions',
   filters: EMPTY_FILTERS,
   grouping: 'none',
   focusRequest: 0,
@@ -687,6 +697,19 @@ export const useStore = create<AppState>((set, get) => ({
     set((state) => state.messaging ? {
       messaging: { ...state.messaging, sources: (state.messaging.sources ?? []).filter((item) => item.id !== id) },
     } : {}),
+  upsertTodoList: (todoList) =>
+    set((state) => state.messaging ? {
+      messaging: {
+        ...state.messaging,
+        todoLists: (state.messaging.todoLists ?? []).some((item) => item.id === todoList.id)
+          ? (state.messaging.todoLists ?? []).map((item) => (item.id === todoList.id ? todoList : item))
+          : [...(state.messaging.todoLists ?? []), todoList],
+      },
+    } : {}),
+  removeTodoList: (id) =>
+    set((state) => state.messaging ? {
+      messaging: { ...state.messaging, todoLists: (state.messaging.todoLists ?? []).filter((item) => item.id !== id) },
+    } : {}),
   upsertTrigger: (trigger) =>
     set((state) => state.messaging ? {
       messaging: {
@@ -741,14 +764,7 @@ export const useStore = create<AppState>((set, get) => ({
     }),
   setTodos: (todos) => set({ todos }),
   openMessages: (sessionId) =>
-    set({
-      messagesSessionId: sessionId,
-      activeRightPanel: 'messages',
-      showTabSettings: false,
-      showAgentPanel: false,
-      activeContainerId: null,
-      contextTimelineSessionId: null,
-    }),
+    set({ messagesSessionId: sessionId, sessionsPanelTab: 'messages', sessionsPanelOpen: true }),
   openHub: (hubId) =>
     set({
       hubId,
@@ -819,6 +835,20 @@ export const useStore = create<AppState>((set, get) => ({
       sourceId: null,
       activeRightPanel: state.activeRightPanel === 'source' ? null : state.activeRightPanel,
     })),
+  openTodoList: (todoListId) =>
+    set({
+      todoListId,
+      activeRightPanel: 'todoList',
+      showTabSettings: false,
+      showAgentPanel: false,
+      activeContainerId: null,
+      contextTimelineSessionId: null,
+    }),
+  closeTodoList: () =>
+    set((state) => ({
+      todoListId: null,
+      activeRightPanel: state.activeRightPanel === 'todoList' ? null : state.activeRightPanel,
+    })),
   setMapCenterSpot: (getter) => set({ mapCenterSpot: getter }),
   openTrigger: (triggerId) =>
     set({
@@ -834,11 +864,7 @@ export const useStore = create<AppState>((set, get) => ({
       triggerId: null,
       activeRightPanel: state.activeRightPanel === 'trigger' ? null : state.activeRightPanel,
     })),
-  closeMessages: () =>
-    set((state) => ({
-      messagesSessionId: null,
-      activeRightPanel: state.activeRightPanel === 'messages' ? null : state.activeRightPanel,
-    })),
+  setSessionsPanelTab: (sessionsPanelTab) => set({ sessionsPanelTab }),
   setActiveSession: (id) =>
     set((state) =>
       id

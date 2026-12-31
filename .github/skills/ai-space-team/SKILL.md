@@ -1,6 +1,6 @@
 ---
 name: ai-space-team
-description: "Your role on an AI Space agent team and what you may do: lead (split, assign, review plans, add teammates, shut down, finish) or teammate (own tasks only, plan first when asked, quality check, answer shutdown). Use whenever you are woken by your team, before claiming or finishing a task, before posting to the team chat, and when asked to shut down."
+description: "Your role on an AI Space agent team and what you may do: lead (split, assign, review plans, add teammates, shut down, finish) or teammate (own tasks only, plan first when asked, quality check, answer shutdown). Use whenever you are woken by your team, before claiming or finishing a task, before posting to the team chat, to check that teammates are awake, and when asked to shut down."
 ---
 
 # AI Space agent team
@@ -22,6 +22,11 @@ If you are the **lead**:
 - Split the goal into small tasks with clear `areas`, assign each one
   (`"assignee":"<name or id>"` on `POST .../tasks`) and let teammates work.
   Assigning wakes the teammate. Don't do teammates' work yourself.
+- Make sure the team is awake: check each member's `presence` on the board after
+  you assign work and before you wait for results. Wake sleeping teammates that
+  have work with `POST .../wake` `{"message":"what you need","to":["Tester"]}`; if
+  someone shows `cannot_wake`, tell the user the `reason` and reassign the task.
+  The `ai-space-group-chat` skill has the full steps.
 - Need another hand? `POST /api/agent/hubs/<id>/teammates`
   `{"name":"Tester","role":"Writes and runs tests"}` (max 8 working teammates).
   It runs on your model and reasoning effort; the user picks models.
@@ -44,6 +49,8 @@ If you are a **teammate**:
 - Finish with `POST .../tasks/<task id>/done` `{"result":"..."}`. If the team
   has a **quality check** (e.g. `npm test`), AI Space runs it first; if it
   fails you get `409` with the output and the task stays open — fix and retry.
+- Blocked by a teammate who is asleep? Wake them once with `POST .../wake`, then
+  tell the lead (`"to":["lead"]`) if nothing happens.
 - When asked to shut down, answer with `POST .../shutdown/respond`
   `{"accept":true}`, or `{"accept":false,"reason":"why I still need time"}`.
   A stopped teammate can't post or claim.

@@ -4,12 +4,12 @@ import AgentFlowPanel from './AgentFlowPanel';
 import AgentPanel from './AgentPanel';
 import MemoryPanel from './MemoryPanel';
 import MachinesPanel from './MachinesPanel';
-import MessagesPanel from './MessagesPanel';
 import HubPanel from './HubPanel';
 import QueuePanel from './QueuePanel';
 import DatabasePanel from './DatabasePanel';
 import FunctionPanel from './FunctionPanel';
 import SourcePanel from './SourcePanel';
+import TodoListPanel from './TodoListPanel';
 import TriggerPanel from './TriggerPanel';
 import ScheduledAgentPanel from './ScheduledAgentPanel';
 import SessionContextPanel from './SessionContextPanel';
@@ -31,8 +31,6 @@ export default function RightPanelHost() {
       return <TabSettingsPanel />;
     case 'agent-flow':
       return <AgentFlowPanel />;
-    case 'messages':
-      return <MessagesPanel />;
     case 'machines':
       return <MachinesPanel />;
     case 'todos':
@@ -49,6 +47,8 @@ export default function RightPanelHost() {
       return <FunctionPanel />;
     case 'source':
       return <SourcePanel />;
+    case 'todoList':
+      return <TodoListPanel />;
     case 'scheduled-agent':
       return <ScheduledAgentPanel />;
     case 'space-log':

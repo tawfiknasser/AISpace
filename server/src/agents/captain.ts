@@ -137,6 +137,8 @@ export function spaceOverview(tabId: string) {
     databases: tabNodes('database_nodes', 'id, name, description, table_count, row_count', tabId),
     functions: tabNodes('function_nodes', 'id, name, tool_name, description', tabId),
     sources: tabNodes('source_nodes', 'id, name, kind, provider, url, notes', tabId),
+    todo_lists: tabNodes('todo_nodes', `id, name, description,
+      (SELECT COUNT(*) FROM todo_node_items i WHERE i.list_id = todo_nodes.id AND i.status != 'done') AS open_items`, tabId),
     triggers: tabNodes('triggers', 'id, name, kind, enabled, fire_count', tabId),
     scheduled_agents: tabNodes('scheduled_agents', `id, name, description, schedule_kind, enabled, next_run_at,
       (SELECT r.status || ' at ' || r.started_at FROM scheduled_agent_runs r WHERE r.agent_id = scheduled_agents.id ORDER BY r.started_at DESC LIMIT 1) AS last_run,

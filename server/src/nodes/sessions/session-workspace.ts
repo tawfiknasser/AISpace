@@ -81,6 +81,8 @@ export interface WorkspaceContext {
   repos?: WorkspaceRepo[];
   /** External sources (web pages, repositories, APIs) connected to this session on the map. */
   sources?: WorkspaceSource[];
+  /** Shared TODO nodes connected to this session. */
+  todoLists?: { id: string; name: string; description: string }[];
   /** Git worktree shared with sessions connected by worktree links. */
   worktree?: WorkspaceWorktree;
   /** Open agent teams this session is on; the team skill is written only for them. */
@@ -382,12 +384,13 @@ function writeAgentFiles(agentsDir: string, agents: WorkspaceAgent[]): void {
  * agent team; `captainOnly` skills only to a project's captain.
  */
 export const BUILT_IN_SKILLS = [
-  { name: 'ai-space-cognition', description: 'Understand and shape your AI Space working graph: workers, forks, links, containers, documents.' },
+  { name: 'ai-space-cognition', description: 'Always loaded first: you are part of AI Space. Understand and shape your working graph: workers, forks, links, containers, documents.' },
+  { name: 'ai-space-patterns', description: 'Agentic AI design patterns, when each one fits, and how to build it on the AI Space graph.' },
   { name: 'ai-space-messages', description: 'Message sessions joined to you by a messaging connection, and run the listener.' },
-  { name: 'ai-space-group-chat', description: 'Take part in a group chat: before every post, ask "Should I answer?". Includes the group chat API.' },
+  { name: 'ai-space-group-chat', description: 'Take part in a group chat: before every post, ask "Should I answer?". Includes waking teammates and the group chat API.' },
   { name: 'ai-space-team', description: 'Your role on an agent team and what you may do as lead or teammate.', teamOnly: true },
   { name: 'ai-space-captain', description: 'You are the project captain: find which sessions know what, using the whole space.', captainOnly: true },
-  { name: 'ai-space-extras', description: "The user's to-do list, the feature switch releases table, queues, triggers, SQLite database nodes, function nodes, and running on another machine." },
+  { name: 'ai-space-extras', description: "Shared TODO nodes, the feature switch releases table, queues, triggers, SQLite database nodes, function nodes, and running on another machine." },
 ] as const;
 
 export type BuiltInSkillName = (typeof BUILT_IN_SKILLS)[number]['name'];
@@ -529,6 +532,7 @@ function generateAgentsMd(
   md += renderCustomDefinitions(context);
   md += renderRepoSection(context.repos ?? []);
   md += renderSourceSection(context.sources ?? []);
+  md += renderTodoListSection(context.todoLists ?? []);
   md += renderWorktreeSection(context.worktree);
 
   // Agent role section
@@ -670,6 +674,17 @@ function renderSourceSection(sources: WorkspaceSource[]): string {
   return `${md}\n`;
 }
 
+/** Shared TODO nodes this session is connected to. The user's own to-do list is never mentioned. */
+function renderTodoListSection(lists: { id: string; name: string; description: string }[]): string {
+  if (lists.length === 0) return '';
+  let md = `## Shared TODO lists\n\nYou share these with the other sessions connected to them. Read them with \`GET /api/agent/todo-lists\`, `;
+  md += `set an item to \`in_progress\` before you work on it, and to \`done\` when it is finished.\n\n`;
+  for (const list of lists) {
+    md += `- **${list.name}** (\`${list.id}\`)${list.description.trim() ? `: ${list.description.trim().replace(/\s+/g, ' ')}` : ''}\n`;
+  }
+  return `${md}\n`;
+}
+
 function renderWorktreeSection(worktree?: WorkspaceWorktree): string {
   if (!worktree?.linked) return '';
 
@@ -710,24 +725,33 @@ function renderProjectSection(context: WorkspaceContext): string {
 }
 
 const SKILL_USE: Record<BuiltInSkillName, string> = {
-  'ai-space-cognition': 'when you start, plan work, or create, fork, link, start or check workers, containers and documents',
+  'ai-space-cognition': '**always, first**: at the start of every session, and again when you plan work or change the graph',
+  'ai-space-patterns': 'when a task needs more than one agent or step: pick the simplest design pattern that fits and build it on the graph',
   'ai-space-messages': 'when you get a message, or need to message a connected session',
-  'ai-space-group-chat': 'when woken by a group chat, and before every group chat post',
+  'ai-space-group-chat': 'when woken by a group chat, before every group chat post, and to wake teammates',
   'ai-space-team': 'you are on an agent team: read it before claiming, finishing or posting, and when asked to shut down',
   'ai-space-captain': 'you are the project captain: read it whenever the user asks which session knows something, or about the space',
-  'ai-space-extras': 'to add a reminder to the user\'s to-do list, add or update a feature switch release, work through a queue or answer a trigger, read or write a database node, call a function node, or run on another machine',
+  'ai-space-extras': 'to share a TODO node with other sessions, add or update a feature switch release, work through a queue or answer a trigger, read or write a database node, call a function node, or run on another machine',
 };
 
 function renderCognitionSection(context: WorkspaceContext = {}): string {
   const enabled = enabledBuiltInSkills(context);
   let md = `## AI Space cognition
 
-You are a session node in AI Space, inside a project tab and a scoped graph of
-context. You can create worker sessions, fork yourself, link sessions, group
-them in containers and write document nodes. Graph changes are scoped to
-yourself and what you created, and access boundaries always apply.
+You are not a standalone assistant: you are a session node in AI Space, on a map
+with other sessions, documents and tools. You can act on that map: create worker
+sessions, fork yourself, link sessions, start group chats, group sessions in
+containers, share TODO nodes and queues, and write document nodes. Graph changes
+are scoped to yourself and what you created, and access boundaries always apply.
 
 `;
+  if (enabled.includes('ai-space-cognition')) {
+    md += `**High priority, before anything else:** read
+\`.github/skills/ai-space-cognition/SKILL.md\` now, at the start of this session,
+and follow it for all your work. Every session and agent here does this.
+
+`;
+  }
   if (enabled.length > 0) {
     md += `### Your AI Space skills\n\nThey are in \`.github/skills/<name>/SKILL.md\`. Read one when it fits:\n\n`;
     for (const name of enabled) md += `- \`${name}\`: ${SKILL_USE[name]}.\n`;
@@ -742,6 +766,9 @@ Act on these yourself; the user doesn't need to ask:
 - Two approaches to compare, or a risky change you may throw away: \`fork_self\`.
 - A long result someone will read later (plan, report, evidence): write a document node.
 - Work that needs an independent check (review, tests): a reviewer session.
+- Several steps, roles or opinions: use an agentic design pattern (pipeline, parallel
+  workers, writer and critic, review panel, coordinator, work queue), the simplest that fits.
+- You share a group chat with teammates: make sure they are awake before you wait for them.
 
 Don't for small, one-step tasks, or when the user asked for planning or
 discussion only. Keep it small: usually 1 to 4 workers.
@@ -913,6 +940,7 @@ function generateCopilotInstructions(
   md += renderCustomDefinitions(context);
   md += renderRepoSection(context.repos ?? []);
   md += renderSourceSection(context.sources ?? []);
+  md += renderTodoListSection(context.todoLists ?? []);
   md += renderWorktreeSection(context.worktree);
 
   if (context.captain) md += renderCaptainSection(token);
@@ -970,8 +998,10 @@ All agent access is token-scoped. Send \`X-CLI-Manager-Token: ${token ?? ''}\` w
 | \`POST /api/agent/hubs/<id>/tasks/<task>/plan\` | Team: send your plan \`{"plan"}\`; the lead answers on \`/plan/review\` \`{"approve","feedback"}\` |
 | \`POST /api/agent/hubs/<id>/members/<session>/shutdown\` | Team lead: ask a teammate to stop \`{"reason"}\`; it answers on \`/api/agent/hubs/<id>/shutdown/respond\` \`{"accept","reason"}\` |
 | \`POST /api/agent/hubs\` | Create a group chat \`{"name","goal","members","lead"}\` with yourself and nodes you created |
-| \`POST /api/agent/todos\` | Add to the user's to-do list \`{"title","dueAt","prompt"}\`; a prompt follows up in your own session at that time |
-| \`GET /api/agent/todos\` | The to-dos you added |
+| \`POST /api/agent/hubs/<id>/wake\` | Wake sleeping teammates \`{"message","to"?}\`; says who is awake, woken, or can't be woken and why |
+| \`GET /api/agent/todo-lists\` | Shared TODO nodes connected to you, with their items |
+| \`POST /api/agent/todo-lists\` | Create a shared TODO node \`{"name","description","sessions","items"}\` for yourself and nodes you created |
+| \`POST /api/agent/todo-lists/<id>/items\` | Add \`{"title","notes"}\` or \`{"items":[...]}\`; \`PATCH .../items/<item>\` \`{"status":"in_progress"}\` claims one, \`"done"\` finishes it |
 | \`GET /api/agent/releases\` | The user's feature switch releases table (rings, health, next step) |
 | \`POST /api/agent/releases\` | Add a new feature switch \`{"name","flightUrl","trackerUrl","notes"}\`; creates its own release flight agent |
 | \`PATCH /api/agent/releases/<id>\` | Update a release's status \`{"health","currentRing","nextRing","nextDate","nextAction","summary","rings"}\` |

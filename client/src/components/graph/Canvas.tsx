@@ -1,6 +1,6 @@
 import { matchesMedia, TOUCH_QUERY } from '../../lib/state/responsive';
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlarmClock, Box, Cloud, Crosshair, Database as DatabaseIcon, FilePlus2, FolderInput, FolderPlus, GitBranch, Hand, Link2, ListOrdered, Mail, MessagesSquare, Server, Square, SquareFunction, Users, Workflow, X, Zap } from 'lucide-react';
+import { AlarmClock, Box, Cloud, Crosshair, Database as DatabaseIcon, FilePlus2, FolderInput, FolderPlus, GitBranch, Hand, Link2, ListOrdered, ListTodo, Mail, MessagesSquare, Server, Square, SquareFunction, Users, Workflow, X, Zap } from 'lucide-react';
 import {
   ReactFlow,
   Background,
@@ -38,6 +38,7 @@ import DatabaseNode, { DATABASE_COLOR, REMOTE_DATABASE_COLOR } from '../nodes/Da
 import { ADD_REMOTE_DATABASE_EVENT } from '../spaces/RemoteDatabasesSection';
 import FunctionNode, { DEFAULT_FUNCTION_CODE, FUNCTION_COLOR } from '../nodes/FunctionNode';
 import SourceNode, { SOURCE_COLOR, SOURCE_KINDS, SourceIcon } from '../nodes/SourceNode';
+import TodoListNode, { TODO_LIST_COLOR } from '../nodes/TodoListNode';
 import ScheduledAgentNode, { SCHEDULED_AGENT_COLOR, agentNextText } from '../nodes/ScheduledAgentNode';
 import type { ScheduledAgent } from '../../lib/projects/scheduledAgents';
 import TriggerNode, { TRIGGER_COLOR, TRIGGER_KIND_LABEL, TriggerKindIcon } from '../nodes/TriggerNode';
@@ -56,12 +57,13 @@ import {
   createDatabase, updateDatabase, deleteDatabase, setDatabaseLink, removeDatabaseLink,
   createFunction, updateFunction, deleteFunction, setFunctionLink, removeFunctionLink,
   createSource, updateSource, deleteSource, setSourceLink, removeSourceLink,
+  createTodoList, updateTodoList, deleteTodoList, setTodoListLink, removeTodoListLink,
   createTrigger, updateTrigger, deleteTrigger, addTriggerTarget, removeTriggerTarget,
   fetchScheduledAgents, moveScheduledAgentNode, setScheduledAgentSpace,
   createDocFolder, updateDocFolder, fileDocuments, gatherSessionDocuments,
 } from '../../lib/api/api';
-import type { AgentFlow, Session, ContextLink, Container, MessageChannel, MessagingState, MessageHub, SessionMessage, WorkQueue, DatabaseNode as DatabaseNodeData, FunctionNode as FunctionNodeData, SourceNode as SourceNodeData, SourceKind, Trigger, TriggerKind, DocFolder } from '../../types';
-import { channelPending, channelsForTab, unreadForUser } from '../../lib/sessions/messagingView';
+import type { AgentFlow, Session, ContextLink, Container, MessageChannel, MessagingState, MessageHub, SessionMessage, WorkQueue, DatabaseNode as DatabaseNodeData, FunctionNode as FunctionNodeData, SourceNode as SourceNodeData, SourceKind, TodoListNode as TodoListData, Trigger, TriggerKind, DocFolder } from '../../types';
+import { channelPending, channelsForTab } from '../../lib/sessions/messagingView';
 import { isSessionContainer, type CustomDefinition } from '../../types';
 import { routeRelationships, type RouteOffset } from '../../lib/graph/edgeLanes';
 import { deleteSessionWithRecovery } from '../../lib/sessions/sessionDeletion';
@@ -79,7 +81,7 @@ import { focusNodeIds, latestTime, type CardColor, type CardSize } from '../../l
 // three.js is large; load it only when the 3D map is turned on.
 const Map3D = React.lazy(() => import('./Map3D'));
 
-const nodeTypes = { session: SessionNode, document: DocumentNode, container: ContainerNode, subagent: SubagentNode, hub: HubNode, queue: QueueNode, trigger: TriggerNode, database: DatabaseNode, function: FunctionNode, source: SourceNode, agent: ScheduledAgentNode, docFolder: DocFolderNode };
+const nodeTypes = { session: SessionNode, document: DocumentNode, container: ContainerNode, subagent: SubagentNode, hub: HubNode, queue: QueueNode, trigger: TriggerNode, database: DatabaseNode, function: FunctionNode, source: SourceNode, todoList: TodoListNode, agent: ScheduledAgentNode, docFolder: DocFolderNode };
 const edgeTypes = { context: ContextEdge, flow: FlowEdge, message: MessageEdge };
 
 type ConnectMode = ContextLink['link_type'] | 'messaging';
@@ -171,6 +173,12 @@ function sourcesToNodes(sources: SourceNodeData[], zIndex: number): Node[] {
   }));
 }
 
+function todoListsToNodes(todoLists: TodoListData[], zIndex: number): Node[] {
+  return todoLists.map((todoList) => ({
+    id: todoList.id, type: 'todoList', position: { x: todoList.position_x, y: todoList.position_y }, data: { todoList }, zIndex,
+  }));
+}
+
 function triggersToNodes(triggers: Trigger[], zIndex: number): Node[] {
   return triggers.map((trigger) => ({
     id: trigger.id, type: 'trigger', position: { x: trigger.position_x, y: trigger.position_y }, data: { trigger }, zIndex,
@@ -236,6 +244,21 @@ function sourcesToEdges(sources: SourceNodeData[], zIndex: number): Edge[] {
     markerEnd: arrowTo(SOURCE_COLOR),
     style: { stroke: SOURCE_COLOR, strokeWidth: 1.5, opacity: 0.8, strokeDasharray: '2 4' },
     data: { sourceLink: { sourceId: source.id, sessionId: link.session_id } },
+  })));
+}
+
+/** A TODO list points at each session that shares it. Deleting a line disconnects it. */
+function todoListsToEdges(todoLists: TodoListData[], zIndex: number): Edge[] {
+  return todoLists.flatMap((list) => list.links.map((link) => ({
+    id: `todoList:${list.id}:${link.session_id}`,
+    source: list.id,
+    target: link.session_id,
+    type: 'default',
+    zIndex,
+    ariaLabel: `${link.session_name} shares TODO list ${list.name}`,
+    markerEnd: arrowTo(TODO_LIST_COLOR),
+    style: { stroke: TODO_LIST_COLOR, strokeWidth: 1.5, opacity: 0.8, strokeDasharray: '2 4' },
+    data: { todoListLink: { listId: list.id, sessionId: link.session_id } },
   })));
 }
 
@@ -446,7 +469,7 @@ export default function Canvas() {
     flows, activeFlowId, showFlowPanel, setShowFlowPanel, subagents, messaging, openMessages,
     machines, openMachines, openHub, upsertHub, setTabs, setActiveTab,
     openQueue, upsertQueue, openTrigger, upsertTrigger, openDatabase, upsertDatabase, openFunction, upsertFunction, upsertDocFolder,
-    openSource, upsertSource, setMapCenterSpot,
+    openSource, upsertSource, openTodoList, upsertTodoList, setMapCenterSpot,
     scheduledAgents, setScheduledAgents, upsertScheduledAgent, openScheduledAgentPanel, newScheduledAgentInTab, scheduledVersion,
   } = useStore();
   const [teamDialogOpen, setTeamDialogOpen] = useState(false);
@@ -458,6 +481,7 @@ export default function Canvas() {
   const deletedDatabases = React.useRef(new Set<string>());
   const deletedFunctions = React.useRef(new Set<string>());
   const deletedSources = React.useRef(new Set<string>());
+  const deletedTodoLists = React.useRef(new Set<string>());
   const [sourceMenuAt, setSourceMenuAt] = useState<{ left: number; top: number } | null>(null);
   const [sourceDraft, setSourceDraft] = useState<{ kind: SourceKind; url: string } | null>(null);
   const sourceMenuOpen = sourceMenuAt !== null;
@@ -618,6 +642,10 @@ export default function Canvas() {
     () => (messaging?.sources ?? []).filter((source) => source.tab_id === activeTabId),
     [messaging?.sources, activeTabId]
   );
+  const todoLists = React.useMemo(
+    () => (messaging?.todoLists ?? []).filter((list) => list.tab_id === activeTabId),
+    [messaging?.todoLists, activeTabId]
+  );
   const spaceAgents = React.useMemo(
     () => spaceAgentCards(scheduledAgents.filter((agent) => activeTabId && agent.tabId === activeTabId)),
     [scheduledAgents, activeTabId]
@@ -625,10 +653,6 @@ export default function Canvas() {
   const visibleChannels = React.useMemo(
     () => channelsForTab(messaging, activeTabId, new Set([...sessions.map((s) => s.id), ...agentIdentityIds])),
     [messaging, activeTabId, sessions, agentIdentityIds]
-  );
-  const userUnread = React.useMemo(
-    () => unreadForUser(messaging, new Set(sessions.map((s) => s.id))),
-    [messaging, sessions]
   );
   const activeFlow = React.useMemo(
     () => showFlowPanel
@@ -682,6 +706,7 @@ export default function Canvas() {
     ...databasesToNodes(databases, containers.length + 2),
     ...functionsToNodes(functions, containers.length + 2),
     ...sourcesToNodes(sources, containers.length + 2),
+    ...todoListsToNodes(todoLists, containers.length + 2),
     ...agentsToNodes(spaceAgents, containers.length + 2),
     ...docFoldersToNodes(docFolders, documentsById, containers.length + 2),
   ]);
@@ -848,6 +873,7 @@ export default function Canvas() {
         ...databasesToNodes(databases, containers.length + 2),
         ...functionsToNodes(functions, containers.length + 2),
         ...sourcesToNodes(sources, containers.length + 2),
+        ...todoListsToNodes(todoLists, containers.length + 2),
         ...agentsToNodes(spaceAgents, containers.length + 2),
         ...docFoldersToNodes(docFolders, documentsById, containers.length + 2),
       ].map((node) => {
@@ -1738,9 +1764,30 @@ export default function Canvas() {
           Messaging
         </button>
       </div>}
-      {/* New containers: right end of the same line */}
-      <div className="pointer-events-auto ml-auto shrink-0">
+      {/* Containers, machines and Agent Flow: right end of the same line */}
+      <div className="pointer-events-auto ml-auto flex shrink-0 items-start gap-2">
         <ContainerMenu buttonClassName={`${OVERLAY_BUTTON} border-canvas-border bg-canvas-surface/90 py-1.5 text-canvas-muted shadow-lg backdrop-blur-sm hover:text-canvas-text`} />
+        <button
+          type="button"
+          aria-label="Machines"
+          onClick={openMachines}
+          title="Your other computers, and databases sessions can use"
+          className={`${OVERLAY_BUTTON} border-canvas-border bg-canvas-surface/90 py-1.5 text-canvas-muted shadow-lg backdrop-blur-sm hover:text-canvas-text`}
+        >
+          <Server size={12} />
+          <span><span className="hidden md:inline">Machines</span>{machines.length ? ` (${machines.filter((machine) => machine.online).length}/${machines.length})` : ''}</span>
+        </button>
+        <button
+          type="button"
+          aria-label="Agent Flow"
+          aria-pressed={showFlowPanel}
+          onClick={() => setShowFlowPanel(!showFlowPanel)}
+          title="Build and run an agent workflow"
+          className={`${OVERLAY_BUTTON} py-1.5 shadow-lg ${showFlowPanel ? 'border-orange-400 bg-orange-500/15 text-orange-300' : 'border-canvas-border bg-canvas-surface/90 text-canvas-muted backdrop-blur-sm hover:border-orange-400 hover:text-canvas-text'}`}
+        >
+          <Workflow size={12} />
+          <span className="hidden md:inline">Agent Flow</span>
+        </button>
       </div>
       </div>
       {graphError && (
@@ -1750,27 +1797,6 @@ export default function Canvas() {
         </div>
       )}
       <div className={`${OVERLAY_ROW} items-center gap-2`}>
-        {!is3D && <button
-          type="button"
-          aria-label="Show sub-agents on graph"
-          aria-pressed={showSubagents}
-          onClick={() => setShowSubagents((shown) => !shown)}
-          title="Observed sub-agent activity. Solid connections show recorded spawning; amber dashed connections mean ancestry is unverified. Select a worker to trace its ancestry."
-          className={`${OVERLAY_BUTTON} ${showSubagents ? 'border-canvas-accent bg-canvas-surface text-canvas-accent' : 'border-canvas-border bg-canvas-surface text-canvas-muted'}`}
-        >
-          <GitBranch size={12} />
-          <span><span className="hidden md:inline">Sub-agents </span>({activityGraph.nodes.filter((node) => node.item.agent).length})</span>
-        </button>}
-        <button
-          type="button"
-          aria-label={`Messages${userUnread ? `, ${userUnread} new for you` : ''}`}
-          onClick={() => openMessages(null)}
-          title="Messages between sessions in this project"
-          className={`${OVERLAY_BUTTON} ${userUnread ? 'border-violet-400/60 bg-canvas-surface text-violet-300' : 'border-canvas-border bg-canvas-surface text-canvas-muted hover:text-canvas-text'}`}
-        >
-          <Mail size={12} />
-          <span><span className="hidden md:inline">Messages</span>{userUnread ? ` (${userUnread})` : ''}</span>
-        </button>
         <button
           type="button"
           aria-label="New group chat"
@@ -1993,36 +2019,6 @@ export default function Canvas() {
             </div>
           )}
         </div>
-        <button
-          type="button"
-          aria-label="Machines"
-          onClick={openMachines}
-          title="Your other computers, and databases sessions can use"
-          className={`${OVERLAY_BUTTON} border-canvas-border bg-canvas-surface text-canvas-muted hover:text-canvas-text`}
-        >
-          <Server size={12} />
-          <span><span className="hidden md:inline">Machines</span>{machines.length ? ` (${machines.filter((machine) => machine.online).length}/${machines.length})` : ''}</span>
-        </button>
-        <button
-          type="button"
-          aria-label="Agent Flow"
-          aria-pressed={showFlowPanel}
-          onClick={() => setShowFlowPanel(!showFlowPanel)}
-          title="Build and run an agent workflow"
-          className={`${OVERLAY_BUTTON} ${showFlowPanel ? 'border-orange-400 bg-orange-500/15 text-orange-300' : 'border-canvas-border bg-canvas-surface text-canvas-muted hover:border-orange-400 hover:text-canvas-text'}`}
-        >
-          <Workflow size={12} />
-          <span className="hidden md:inline">Agent Flow</span>
-        </button>
-        {!is3D && (
-          <PatrolButton
-            patrol={patrol}
-            tally={patrolTally}
-            open={patrolOpen}
-            onClick={() => setPatrolOpen((on) => !on)}
-            className={`${OVERLAY_BUTTON} border-canvas-border bg-canvas-surface text-canvas-muted hover:text-canvas-text`}
-          />
-        )}
       </div>
       </div>
       {selectedSubagent && (
@@ -2093,9 +2089,9 @@ export default function Canvas() {
       >
         <StarSky />
         <MapSparks2D events={timeline.flightEvents} replayEvents={timeline.replayEvents} clock={timeline.clock} />
-        {patrol.enabled && <Patrol2D patrol={patrol} />}
+        {patrol.visible && <Patrol2D patrol={patrol} />}
         <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="rgb(var(--canvas-border) / 0.25)" />
-        {/* Left corner: zoom and Pan map, with 2D/3D standing beside them */}
+        {/* Left corner: zoom and Pan map, with 2D/3D and sub-agents beside them */}
         <Panel position="bottom-left" className="flex flex-row items-end gap-2">
           <Controls
             className="!static !m-0 !bg-canvas-surface !border-canvas-border !rounded-lg !shadow-lg [&>button]:!bg-canvas-surface [&>button]:!border-canvas-border [&>button]:!text-canvas-muted [&>button:hover]:!bg-canvas-border [&>button[aria-pressed=true]]:!bg-canvas-accent/25 [&>button[aria-pressed=true]]:!text-canvas-accent"
@@ -2110,6 +2106,17 @@ export default function Canvas() {
             </ControlButton>
           </Controls>
           {mapViewToggle}
+          <button
+            type="button"
+            aria-label="Show sub-agents on graph"
+            aria-pressed={showSubagents}
+            onClick={() => setShowSubagents((shown) => !shown)}
+            title="Observed sub-agent activity. Solid connections show recorded spawning; amber dashed connections mean ancestry is unverified. Select a worker to trace its ancestry."
+            className={`${OVERLAY_BUTTON} shadow-lg ${showSubagents ? 'border-canvas-accent bg-canvas-surface text-canvas-accent' : 'border-canvas-border bg-canvas-surface text-canvas-muted hover:text-canvas-text'}`}
+          >
+            <GitBranch size={12} />
+            <span><span className="hidden lg:inline">Sub-agents </span>({activityGraph.nodes.filter((node) => node.item.agent).length})</span>
+          </button>
         </Panel>
         <MiniMap
           pannable
@@ -2128,24 +2135,6 @@ export default function Canvas() {
           className="!bg-canvas-surface !border-canvas-border !rounded-lg cursor-pointer max-md:!hidden"
         />
       </ReactFlow>}
-      {patrolOpen && !is3D && (
-        <div className="pointer-events-none absolute right-3 top-[92px] z-20 flex">
-          <PatrolPanel
-            patrol={patrol}
-            names={patrolNames}
-            onOpen={(id) => {
-              const node = scene.nodes.find((item) => item.id === id);
-              if (node) open3DNode(node);
-              const card = getInternalNode(id);
-              if (card && !card.hidden) {
-                const { x, y } = card.internals.positionAbsolute;
-                setCenter(x + (card.measured.width ?? 0) / 2, y + (card.measured.height ?? 0) / 2, { zoom: Math.max(getZoom(), 0.7), duration: 400 });
-              }
-            }}
-            onClose={() => setPatrolOpen(false)}
-          />
-        </div>
-      )}
       {nodeMenuTarget && !is3D && (
         <NodeContextMenu
           target={nodeMenuTarget}
@@ -2184,7 +2173,30 @@ export default function Canvas() {
       {activeTabId && (
         <div data-captain-corner="" className={`pointer-events-none absolute left-3 z-30 flex flex-col items-start gap-2 ${is3D ? 'bottom-[196px]' : 'bottom-[176px]'}`}>
           <SpaceLogButton />
-          <CaptainCard tabId={activeTabId} captain={captain} />
+          <div className="flex items-end gap-2">
+            <CaptainCard tabId={activeTabId} captain={captain} />
+            <div className="relative">
+              <PatrolButton patrol={patrol} tally={patrolTally} open={patrolOpen} onClick={() => setPatrolOpen((on) => !on)} />
+              {patrolOpen && (
+                <div className="absolute bottom-0 left-full z-40 ml-2 max-sm:fixed max-sm:bottom-20 max-sm:left-3 max-sm:ml-0">
+                  <PatrolPanel
+                    patrol={patrol}
+                    names={patrolNames}
+                    onOpen={(id) => {
+                      const node = scene.nodes.find((item) => item.id === id);
+                      if (node) open3DNode(node);
+                      const card = is3D ? undefined : getInternalNode(id);
+                      if (card && !card.hidden) {
+                        const { x, y } = card.internals.positionAbsolute;
+                        setCenter(x + (card.measured.width ?? 0) / 2, y + (card.measured.height ?? 0) / 2, { zoom: Math.max(getZoom(), 0.7), duration: 400 });
+                      }
+                    }}
+                    onClose={() => setPatrolOpen(false)}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
       {teamDialogOpen && (

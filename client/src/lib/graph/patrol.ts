@@ -27,6 +27,7 @@ export const VERDICT_LOOK: Record<PatrolVerdict, { color: string; label: string;
 };
 
 export const PATROL_PREF_KEY = 'ai-space.patrol';
+export const PATROL_SILENT_PREF_KEY = 'ai-space.patrolSilent';
 
 export type PatrolCheckId = 'terminal' | 'waiting' | 'progress' | 'tools' | 'errors' | 'messages' | 'settings' | 'source';
 export type PatrolSpeed = 'slow' | 'normal' | 'fast';
@@ -77,13 +78,20 @@ export const PATROL_LIMIT_FIELDS: { key: keyof PatrolLimits; label: string; unit
   { key: 'recentTools', label: 'Tool calls to look at', unit: 'calls', min: 5, max: 200 },
 ];
 
-export function readPatrolPref(storage: Pick<Storage, 'getItem'> | null = typeof localStorage === 'undefined' ? null : localStorage): boolean {
+type PrefStorage = Pick<Storage, 'getItem'> | null;
+const browserStorage = (): PrefStorage => (typeof localStorage === 'undefined' ? null : localStorage);
+
+function readOnPref(key: string, storage?: PrefStorage): boolean {
   try {
-    return storage?.getItem(PATROL_PREF_KEY) !== 'off';
+    return (storage === undefined ? browserStorage() : storage)?.getItem(key) === 'on';
   } catch {
-    return true;
+    return false;
   }
 }
+
+/** Off until the user turns the patrol on. */
+export const readPatrolPref = (storage?: PrefStorage): boolean => readOnPref(PATROL_PREF_KEY, storage);
+export const readPatrolSilentPref = (storage?: PrefStorage): boolean => readOnPref(PATROL_SILENT_PREF_KEY, storage);
 
 export interface PatrolStop {
   id: string;

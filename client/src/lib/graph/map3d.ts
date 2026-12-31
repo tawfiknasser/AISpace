@@ -1,4 +1,4 @@
-import type { AgentFlow, Container, ContextLink, DatabaseNode, FunctionNode, SourceNode, MessageChannel, MessageHub, Session, SessionMessage, SessionStatus, Trigger, WorkQueue } from '../../types';
+import type { AgentFlow, Container, ContextLink, DatabaseNode, FunctionNode, SourceNode, TodoListNode, MessageChannel, MessageHub, Session, SessionMessage, SessionStatus, Trigger, WorkQueue } from '../../types';
 
 /**
  * Pure layout for the 3D map. The 2D canvas positions (pixels) become a floor
@@ -43,13 +43,14 @@ export const DATABASE_COLOR_3D = '#f472b6';
 export const REMOTE_DATABASE_COLOR_3D = '#38bdf8';
 export const FUNCTION_COLOR_3D = '#a3e635';
 export const SOURCE_COLOR_3D = '#34d399';
+export const TODO_LIST_COLOR_3D = '#a3e635';
 export const AGENT_COLOR_3D = '#facc15';
 
 export interface Point3D { x: number; y: number; z: number }
 
 export interface MapNode3D {
   id: string;
-  kind: 'session' | 'document' | 'hub' | 'queue' | 'trigger' | 'database' | 'function' | 'source' | 'agent';
+  kind: 'session' | 'document' | 'hub' | 'queue' | 'trigger' | 'database' | 'function' | 'source' | 'todoList' | 'agent';
   name: string;
   /** Short second line for queue, trigger, database and function cards. */
   detail?: string;
@@ -167,11 +168,12 @@ export interface MapSceneInput {
   databases?: DatabaseNode[];
   functions?: FunctionNode[];
   sources?: SourceNode[];
+  todoLists?: TodoListNode[];
   agents?: MapAgentNode[];
   flow: AgentFlow | null;
 }
 
-export function buildMapScene({ sessions, containers, links, channels, hubs, queues = [], triggers = [], databases = [], functions = [], sources = [], agents = [], flow }: MapSceneInput): MapScene3D {
+export function buildMapScene({ sessions, containers, links, channels, hubs, queues = [], triggers = [], databases = [], functions = [], sources = [], todoLists = [], agents = [], flow }: MapSceneInput): MapScene3D {
   const levels = containerLevels(containers);
   const platforms: MapPlatform3D[] = containers.map((c) => {
     const level = levels.get(c.id) ?? 0;
@@ -266,6 +268,16 @@ export function buildMapScene({ sessions, containers, links, channels, hubs, que
       color: SOURCE_COLOR_3D,
       status: null,
       born: parseTime(source.created_at),
+    })),
+    ...todoLists.map((list) => ({
+      id: list.id,
+      kind: 'todoList' as const,
+      name: list.name,
+      detail: `${list.items.filter((item) => item.status === 'done').length} of ${list.items.length} done`,
+      ...place(list.position_x, list.position_y, HUB_SIZE),
+      color: TODO_LIST_COLOR_3D,
+      status: null,
+      born: parseTime(list.created_at),
     })),
     ...agents.map((agent) => ({
       id: agent.id,
@@ -378,6 +390,18 @@ export function buildMapScene({ sessions, containers, links, channels, hubs, que
       faded: false,
       particles: 'forward' as const,
       born: Math.max(parseTime(source.created_at), parseTime(link.created_at)),
+    }))),
+    ...todoLists.flatMap((list) => list.links.map((link) => ({
+      id: `todoList:${list.id}:${link.session_id}`,
+      from: list.id,
+      to: link.session_id,
+      color: TODO_LIST_COLOR_3D,
+      dashed: true,
+      arrows: 'end' as const,
+      low: false,
+      faded: false,
+      particles: 'forward' as const,
+      born: Math.max(parseTime(list.created_at), parseTime(link.created_at)),
     }))),
     ...flowEdges(flow),
   ].filter((edge) => known.has(edge.from) && known.has(edge.to) && edge.from !== edge.to);

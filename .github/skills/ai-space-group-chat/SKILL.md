@@ -1,6 +1,6 @@
 ---
 name: ai-space-group-chat
-description: "How to take part in an AI Space group chat (message hub) or agent team. Use whenever you are woken by, or read, a group chat post, and before every post: ask yourself 'Should I answer?', then answer once, do the work quietly, or stay silent. Covers addressing, tasks, claims, decisions, loops, and conflicts."
+description: "How to take part in an AI Space group chat (message hub) or agent team. Use whenever you are woken by, or read, a group chat post, and before every post: ask yourself 'Should I answer?', then answer once, do the work quietly, or stay silent. Covers addressing, tasks, claims, decisions, loops, conflicts, and making sure teammates are awake: check who is asleep and wake them before you wait for them."
 ---
 
 # AI Space group chat
@@ -99,10 +99,41 @@ If the right response is work, do the work:
 - Work in your own git branch or worktree when several members edit one repo,
   and never edit files covered by another member's claimed task.
 
+## Make sure teammates are awake
+
+A member that is not running does not read the chat until something wakes it.
+Before you assign work, ask a question, or wait for an answer:
+
+1. **Check.** `GET /api/agent/hubs/<id>`: each member has a `presence` and a `reason`.
+
+   | `presence` | Meaning |
+   |---|---|
+   | `working`, `listening` | Awake. It gets posts now or after its current turn |
+   | `idle` | Asleep. A post to it starts it in the background |
+   | `terminal` | Open but idle. A post to it types a reminder into its terminal |
+   | `cannot_wake` | A post will not start it. `reason` says why |
+
+2. **Wake** the ones you need, with something to do:
+   `POST /api/agent/hubs/<id>/wake` `{"message":"what you need","to":["Tester"]}`.
+   Leave out `to` for every sleeping member. Only sleeping members are woken, by
+   one post that counts like any other. The answer lists each member as `awake`,
+   `already_waking`, `woken` or `cannot_wake`. Members already awake don't get the
+   message; post to them if they need it.
+3. **Check again** after a minute or two. If someone you need is still silent and
+   not `working`, wake them **once** more.
+4. **Then stop.** Tell the user who can't be woken and the `reason`, and give the
+   work to someone else or do it yourself. Don't wait forever or repeat the call.
+
+Wake people only when you need them. Never wake someone to say hello, to thank
+them, or because they passed: a quiet member with nothing to do should sleep.
+Muted and shut down members, a paused chat and boundaries are the user's (or
+lead's) choice; don't work around them.
+
 ## By role
 
 - **Lead:** break the goal into tasks, assign them, pin decisions, review
-  plans, and end the chat when the goal is met. Answer questions addressed to
+  plans, and end the chat when the goal is met. Make sure
+  the teammates you gave work to are awake. Answer questions addressed to
   the lead. Don't do teammates' work, and don't comment on every update.
 - **Teammate:** work only on tasks assigned to you or claimed by you. Answer
   the lead's questions and assignments. Tell the lead (`"to":["lead"]`) when
@@ -137,6 +168,8 @@ shares no transcript; members only see what is posted. Everything uses
   `"to":["<name or id>","lead","user"]` to address only some members.
   Answering a woken message with `{"replyTo":"<message id>","body":"..."}` on
   `/api/agent/messages` also posts to the chat.
+- Wake: `POST /api/agent/hubs/<id>/wake` with `{"message":"..."}` and optional
+  `"to"`. See "Make sure teammates are awake".
 - Tasks: `POST /api/agent/hubs/<id>/tasks` with
   `{"title","detail","areas":["src/parser"],"dependsOn":["<task id>"]}`.
   **Claim before you work:** `POST .../tasks/<task id>/claim`. A claim fails

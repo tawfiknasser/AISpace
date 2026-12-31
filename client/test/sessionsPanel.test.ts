@@ -68,6 +68,11 @@ check('the sessions panel can be explicitly collapsed again',
   useStore.getState().sessionsPanelOpen === false);
 checkUnrelatedUpdates(false);
 
+useStore.getState().openMessages('session-1');
+check('opening messages shows the Messages tab of the left panel for that session',
+  useStore.getState().sessionsPanelOpen && useStore.getState().sessionsPanelTab === 'messages'
+  && useStore.getState().messagesSessionId === 'session-1');
+
 useStore.setState(initialState, true);
 
 console.log(`\n${total - failed}/${total} sessions-panel checks passed`);

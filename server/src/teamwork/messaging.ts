@@ -128,6 +128,8 @@ export function setRemoteDatabaseProvider(provider: (() => unknown[]) | null): v
 let functionProvider: (() => unknown[]) | null = null;
 /** Function nodes are sent to the app with the messaging state. */
 export function setFunctionProvider(provider: (() => unknown[]) | null): void { functionProvider = provider; }
+let todoListProvider: (() => unknown[]) | null = null;
+export function setTodoListProvider(provider: (() => unknown[]) | null): void { todoListProvider = provider; }
 let sourceProvider: (() => unknown[]) | null = null;
 export function setSourceProvider(provider: (() => unknown[]) | null): void { sourceProvider = provider; }
 
@@ -594,6 +596,29 @@ export function wakeBlocker(session: SessionWithAgents): string | null {
   }
   if (session.cli === 'claude') return CLAUDE_BACKGROUND_UNSUPPORTED;
   return null;
+}
+
+export type SessionPresence = 'idle' | 'working' | 'listening' | 'terminal' | 'cannot_wake';
+
+/**
+ * Whether a message reaches a session, and how: `idle` is woken in the
+ * background, `terminal` gets a typed reminder, `listening` hears it right away.
+ */
+export function sessionPresence(session: SessionWithAgents): { presence: SessionPresence; reason: string | null } {
+  const reason = wakeBlocker(session);
+  if (!reason) return { presence: 'idle', reason };
+  if (isMessagingPaused()) return { presence: 'cannot_wake', reason };
+  if (session.kind === 'document' || (session.scheduled_agent_id && !hooks?.wakeAgent)) return { presence: 'cannot_wake', reason };
+  if (isListening(session.id)) return { presence: 'listening', reason };
+  if (isMessageDeliveryRunning(session.id)) return { presence: 'working', reason };
+  if (hasManagedTerminalRuntime(session) && hooks?.nudgeTerminal && canNudge(session)) return { presence: 'terminal', reason };
+  if (hasRemoteTerminal(session.id) || session.copilot_app_managed === 1 || session.permission_mode === 'ask' || session.cli === 'claude') {
+    return { presence: 'cannot_wake', reason };
+  }
+  if (hasManagedTerminalRuntime(session) || (session.copilot_session_id && isSessionLive(session.copilot_session_id))) {
+    return { presence: 'cannot_wake', reason };
+  }
+  return { presence: 'working', reason };
 }
 
 function queuedFor(sessionId: string): MessageRow[] {
@@ -1309,6 +1334,7 @@ export function getMessagingState() {
     functions: functionProvider?.() ?? [],
     docFolders: listDocFolders(),
     sources: sourceProvider?.() ?? [],
+    todoLists: todoListProvider?.() ?? [],
   };
 }
 

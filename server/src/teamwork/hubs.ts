@@ -7,7 +7,7 @@ import { getSession, getSessionByToken, hasManagedTerminalRuntime, type SessionW
 import { canSessionsRelate } from '../relationships/context';
 import { cardStyleValue } from '../nodes/node-style';
 import {
-  MAX_MESSAGE_LENGTH, cancelSessionDelivery, isMessageDeliveryRunning, messagingChanged, wakeBlocker, scheduleMessagePump, separated, setHubProvider,
+  MAX_MESSAGE_LENGTH, cancelSessionDelivery, isMessageDeliveryRunning, messagingChanged, wakeBlocker, scheduleMessagePump, separated, sessionPresence, setHubProvider,
   type MessageRow,
 } from './messaging';
 
@@ -799,6 +799,42 @@ export function postToHub(hubId: string, authorId: string | null, input: { body:
   return db().prepare('SELECT * FROM hub_posts WHERE id = ?').get(id) as PostRow;
 }
 
+type WakeState = 'awake' | 'woken' | 'already_waking' | 'cannot_wake';
+
+/**
+ * Wake the teammates that are asleep: one post, addressed to them only. Members
+ * already awake are left alone, and those nothing can wake come back with the
+ * reason. It is a normal post, so pauses, boundaries, mutes and limits apply.
+ */
+export function wakeMembers(hubId: string, authorId: string, input: { message: unknown; to?: unknown }) {
+  const hub = requireHub(hubId);
+  if (hub.status !== 'open') throw new HubError(`This group chat is ${hub.status}, so nobody can be woken. Ask the user to resume it.`, 409);
+  requireNotCutOff(hubId, authorId);
+  requireWorking(hubId, authorId);
+  if (typeof input.message !== 'string' || !input.message.trim()) {
+    throw new HubError('message is required: say what you need from them.');
+  }
+  const { list } = resolveRecipients(hub, authorId, input.to);
+  const waiting = db().prepare(
+    "SELECT 1 FROM session_messages WHERE hub_id = ? AND to_session_id = ? AND status = 'queued' LIMIT 1"
+  );
+  const members = membersOf(hubId).filter((m) => m.session_id !== authorId && (!list || list.includes(m.session_id))).map((member) => {
+    const session = getSession(member.session_id);
+    const row = (state: WakeState, reason: string | null = null) => ({ session_id: member.session_id, name: nameOf(member.session_id), state, reason });
+    if (!session) return row('cannot_wake', 'The session was deleted.');
+    if (member.state === 'stopped') return row('cannot_wake', 'Shut down in this team.');
+    if (member.muted === 1) return row('cannot_wake', 'Muted in this chat by the user.');
+    const { presence, reason } = sessionPresence(session);
+    if (presence === 'cannot_wake') return row('cannot_wake', reason);
+    if (presence === 'working' || presence === 'listening') return row('awake', reason);
+    if (waiting.get(hubId, member.session_id)) return row('already_waking', reason);
+    return row('woken', reason);
+  });
+  const wake = members.filter((m) => m.state === 'woken').map((m) => m.session_id);
+  if (wake.length > 0) postToHub(hubId, authorId, { body: input.message, to: wake });
+  return { members };
+}
+
 /** A woken member that posted nothing passed. */
 function recordPasses(sessionId: string, deliveryId: string): void {
   const rows = db().prepare(
@@ -1352,6 +1388,7 @@ export function boardLines(hubId: string, sessionId: string, api = '/api/agent/h
     '- Before every post, ask yourself "Should I answer?" (the ai-space-group-chat skill). Answer when a post is sent to you, names you or your role, assigns you work, or when you know something new that changes what others will do, or must stop a clash. Otherwise do not post: silence is fine, and the chat stops when everyone is quiet. No thanks, no "agreed", no repeats.',
     '- If the answer is work, do the work and report it once (finishing a task tells the others). Address posts with "to" when only some members need them.',
     `- Before you start a piece of work, claim it: POST ${api}/${hub.id}/tasks/<task id>/claim. Add a task first if none fits: POST ${api}/${hub.id}/tasks {"title","areas":["path/"]}.`,
+    `- Need someone who is asleep? POST ${api}/${hub.id}/wake {"message":"what you need"} wakes only the sleeping members; add "to" for some of them. Then check who could not be woken.`,
     '- Do not work on a task, or in files, someone else claimed. A 409 means someone has it: pick another or talk first.',
     `- When finished: POST ${api}/${hub.id}/tasks/<task id>/done {"result":"..."}. Work in your own git worktree or branch when several of you edit one repo.`,
     lead === sessionId
@@ -1458,7 +1495,11 @@ function ownInstructionsOnly<T extends { members: { session_id: string; instruct
 
 function agentView(hub: HubRow, me: string) {
   const view = ownInstructionsOnly(hubView(hub, true, BOARD_POSTS), me);
-  return { ...view, posts: view.posts.slice(-60), you: me, board: boardLines(hub.id, me).join('\n') };
+  const members = view.members.map((member) => {
+    const session = getSession(member.session_id);
+    return { ...member, ...(session ? sessionPresence(session) : { presence: 'cannot_wake' as const, reason: 'The session was deleted.' }) };
+  });
+  return { ...view, members, posts: view.posts.slice(-60), you: me, board: boardLines(hub.id, me).join('\n') };
 }
 
 /** Agent routes (session token). Agents only see hubs they belong to. */
@@ -1538,6 +1579,12 @@ export function agentHubsRouter(
     const post = postToHub(hub.id, me(res), { body: req.body?.body, to: req.body?.to });
     const after = hubRow(hub.id)!;
     res.status(201).json({ post: publicPost(post), status: after.status, pause_reason: after.pause_reason });
+  }));
+  router.post('/:id/wake', handle((req, res) => {
+    const hub = agentHub(param(req, 'id'), me(res));
+    const result = wakeMembers(hub.id, me(res), { message: req.body?.message, to: req.body?.to });
+    const after = hubRow(hub.id)!;
+    res.json({ ...result, status: after.status, pause_reason: after.pause_reason });
   }));
   router.post('/:id/tasks', handle((req, res) => {
     const hub = agentHub(param(req, 'id'), me(res));

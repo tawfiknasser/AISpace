@@ -101,7 +101,7 @@ useStore.setState({
     session('x', 'Other', 'tab-2')],
   messaging,
   messagesSessionId: 'b',
-  activeRightPanel: 'messages',
+  sessionsPanelTab: 'messages',
   collapsedRightPanels: {},
 });
 // Server rendering reads the store's initial state, so seed that with the fixture.
