@@ -31,7 +31,7 @@ generates for each session.
 | Feature | What it is |
 |---|---|
 | AI Space toolbar, status, and creation actions | The toolbar is the command center: it shows the AI Space brand, toolbar status summary, live status counts for running/waiting/idle sessions, a small **clock** (HH:MM:SS, this computer's local time) in the middle (hidden on phones), notifications, the Scheduled, Releases, To-do and Prompts spaces, Add MD, and the New Session entry point. |
-| Canvas navigation and connection controls | The top of the map has **Connect as** (relationship type) with the **Container** menu, **Machines** and **Agent Flow** next to it, and a row with Group chat, Agent team, Queue, Database, Function, **Source** and Trigger. **Patrol** sits next to the captain. The bottom-left corner has **Sub-agents** and the zoom buttons with the 2D/3D switch (a square icon for 2D, a cube for 3D) standing upright right beside them. The zoom buttons include **Pan map** (the hand): drag the map with the left mouse button. Drag empty map to select several items, then drag any selected item to move the group. |
+| Canvas navigation and connection controls | The top of the map has **Connect as** (relationship type) with the **Container** menu, **Machines** and **Agent Flow** next to it, and a row with Group chat, Agent team, Queue, **TODO**, Database, Function, **Source** and Trigger. **Patrol** sits next to the captain. The bottom-left corner has **Sub-agents** and the zoom buttons with the 2D/3D switch (a square icon for 2D, a cube for 3D) standing upright right beside them. The zoom buttons include **Pan map** (the hand): drag the map with the left mouse button. Drag empty map to select several items, then drag any selected item to move the group. |
 | Works on every screen size | The layout adapts from phones (360 px) to ultrawide monitors. On narrow screens the toolbar keeps the status dots, System, notifications and **New Session**; Scheduled, Releases, To-do, Prompts and Add MD move into a **More** menu. Agent Flow and the **Container** menu live on the map itself. Map controls scroll sideways and turn into icons, the minimap hides, and touch screens pan the map with one finger. On phones the Sessions list slides over the map, side panels and large dialogs fill the screen, the timeline stays visible because there is no hover, and Scheduled agents and Releases stack instead of sitting side by side. |
 | Opens where your nodes are | Opening a space, or switching to another one, fits the map to its nodes, so you never land on empty space. If you start panning right away, the map leaves your view alone. |
 | New nodes land in the middle | A new session, container or node appears in the middle of what you are looking at (beside the side panel, not under it), moved down a little if something is already there. |
@@ -1048,6 +1048,11 @@ This list is yours: sessions cannot read or change it. Sessions share work in
 add items to, take items from and mark done. Starting an item makes that session
 its owner, and another session cannot take it meanwhile. A TODO node never wakes
 anyone.
+
+Click **TODO** on the canvas to add one, then draw a line between it and each
+session that should share it. Click the node to open its list, where you can add,
+change and remove any item. Removing the line takes the session off the list and
+gives back the items it was working on.
 
 ### Prompt templates
 

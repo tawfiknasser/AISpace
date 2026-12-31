@@ -353,6 +353,29 @@ async function main() {
   await request(`/api/hubs/${chatty.id}`, 'DELETE');
   await request(`/api/hubs/${chatty.id}`, 'GET', undefined, undefined, 404);
 
+  // Waking teammates: idle ones start once; muted and "ask" members say why they cannot be woken.
+  await settle();
+  const wakeHub = await request<HubView>('/api/hubs', 'POST', { name: 'Wake chat', tabId: tab.id }, undefined, 201);
+  const quiet = await make('Quiet');
+  for (const s of [a, b, careful, quiet]) await request(`/api/hubs/${wakeHub.id}/members`, 'POST', { sessionId: s.id }, undefined, 201);
+  await request(`/api/hubs/${wakeHub.id}/members/${quiet.id}`, 'PATCH', { muted: true });
+  type Wake = { members: { name: string; state: string; reason: string | null }[] };
+  const presence = await request<{ members: { name: string; presence: string }[] }>(`/api/agent/hubs/${wakeHub.id}`, 'GET', undefined, aToken);
+  assert.equal(presence.members.find((m) => m.name === 'Beta')?.presence, 'idle');
+  assert.equal(presence.members.find((m) => m.name === 'Careful')?.presence, 'cannot_wake');
+  const beforeWake = wakesFor(b.id).length;
+  await request(`/api/agent/hubs/${wakeHub.id}/wake`, 'POST', {}, aToken, 400);
+  await request(`/api/agent/hubs/${wakeHub.id}/wake`, 'POST', { message: 'Hi' }, tokenFor(outsider.id), 404);
+  const woke = await request<Wake>(`/api/agent/hubs/${wakeHub.id}/wake`, 'POST', { message: 'Please start on the docs.' }, aToken);
+  assert.deepEqual(Object.fromEntries(woke.members.map((m) => [m.name, m.state])),
+    { Beta: 'woken', Careful: 'cannot_wake', Quiet: 'cannot_wake' });
+  assert.ok(woke.members.filter((m) => m.state === 'cannot_wake').every((m) => m.reason), 'each refusal has a reason');
+  const again = await request<Wake>(`/api/agent/hubs/${wakeHub.id}/wake`, 'POST', { message: 'Are you there?', to: ['Beta'] }, aToken);
+  assert.ok(['awake', 'already_waking'].includes(again.members[0].state), JSON.stringify(again));
+  await until('Beta to be woken', async () => wakesFor(b.id).length > beforeWake, 20000);
+  await settle();
+  assert.equal(wakesFor(b.id).length, beforeWake + 1, 'waking twice starts one run');
+
   // A deleted member leaves its hubs and its claims reopen.
   await request(`/api/sessions/${b.id}`, 'DELETE');
   const reopened = await hub(team.id);
