@@ -161,7 +161,7 @@ async function main() {
   assert.ok(fs.existsSync(extrasPath));
   const listed = await request<SessionSkill[]>(`/api/sessions/${owner.id}/skills`);
   assert.deepEqual(listed.map((skill) => [skill.name, skill.source, skill.enabled]), [
-    ['ai-space-cognition', 'built-in', true], ['ai-space-messages', 'built-in', true],
+    ['ai-space-cognition', 'built-in', true], ['ai-space-patterns', 'built-in', true], ['ai-space-messages', 'built-in', true],
     ['ai-space-group-chat', 'built-in', true], ['ai-space-extras', 'built-in', true],
   ]);
   await request(`/api/sessions/${owner.id}/skills/ai-space-team`, 'PUT', { enabled: false }, undefined, 404);

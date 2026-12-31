@@ -31,7 +31,7 @@ generates for each session.
 | Feature | What it is |
 |---|---|
 | AI Space toolbar, status, and creation actions | The toolbar is the command center: it shows the AI Space brand, toolbar status summary, live status counts for running/waiting/idle sessions, a small **clock** (HH:MM:SS, this computer's local time) in the middle (hidden on phones), notifications, the Scheduled, Releases, To-do and Prompts spaces, Add MD, and the New Session entry point. |
-| Canvas navigation and connection controls | The top of the map has **Connect as** (relationship type) with the **Container** menu at the right end of that line, and a row with Sub-agents, Messages, Group chat, Agent team, Queue, Database, Function, **Source**, Trigger, Machines and **Agent Flow**. The bottom-left corner has the zoom buttons with the 2D/3D switch (a square icon for 2D, a cube for 3D) standing upright right beside them. The zoom buttons include **Pan map** (the hand): drag the map with the left mouse button. Drag empty map to select several items, then drag any selected item to move the group. |
+| Canvas navigation and connection controls | The top of the map has **Connect as** (relationship type) with the **Container** menu, **Machines** and **Agent Flow** next to it, and a row with Group chat, Agent team, Queue, Database, Function, **Source** and Trigger. **Patrol** sits next to the captain. The bottom-left corner has **Sub-agents** and the zoom buttons with the 2D/3D switch (a square icon for 2D, a cube for 3D) standing upright right beside them. The zoom buttons include **Pan map** (the hand): drag the map with the left mouse button. Drag empty map to select several items, then drag any selected item to move the group. |
 | Works on every screen size | The layout adapts from phones (360 px) to ultrawide monitors. On narrow screens the toolbar keeps the status dots, System, notifications and **New Session**; Scheduled, Releases, To-do, Prompts and Add MD move into a **More** menu. Agent Flow and the **Container** menu live on the map itself. Map controls scroll sideways and turn into icons, the minimap hides, and touch screens pan the map with one finger. On phones the Sessions list slides over the map, side panels and large dialogs fill the screen, the timeline stays visible because there is no hover, and Scheduled agents and Releases stack instead of sitting side by side. |
 | Opens where your nodes are | Opening a space, or switching to another one, fits the map to its nodes, so you never land on empty space. If you start panning right away, the map leaves your view alone. |
 | New nodes land in the middle | A new session, container or node appears in the middle of what you are looking at (beside the side panel, not under it), moved down a little if something is already there. |
@@ -78,7 +78,10 @@ behind the slider is written under it. The same changes also pop up as
 notifications ("Lead changed the map"); several changes from one agent within a
 minute fold into one notification.
 
-**Patrol ship.** A small spaceship flies from card to card on both the 2D and
+**Patrol ship.** Patrol is off until you start it from the **Patrol** button
+next to the captain. In **silent** mode it keeps checking but shows no ship,
+badges or counts on the map; results stay in the Patrol panel. When it is not
+silent, a small spaceship flies from card to card on both the 2D and
 3D maps and checks that each session works well: its terminal, whether it waits
 too long for you, makes progress, has failing tool calls or recent errors,
 stuck messages, settings that need a restart, and document file sync. Each card
@@ -428,10 +431,11 @@ of its tab's selected skills. They are split by topic so each stays short:
 
 | Skill | Who gets it | What it teaches |
 |-------|-------------|-----------------|
-| [`ai-space-cognition`](../.github/skills/ai-space-cognition/SKILL.md) | every session | Who you are, the graph, **when to use it** (a trigger list: split work, fork for a side path, write a document, hand off…), graph actions, workers |
+| [`ai-space-cognition`](../.github/skills/ai-space-cognition/SKILL.md) | every session, **always loaded first** | Who you are, the graph, **when to use it** (a trigger list: split work, fork for a side path, write a document, hand off…), graph actions, workers |
+| [`ai-space-patterns`](../.github/skills/ai-space-patterns/SKILL.md) | every session | Agentic design patterns (pipeline, fan-out, review panel, writer and critic, approval gate…) and how to build each one on the graph |
 | [`ai-space-messages`](../.github/skills/ai-space-messages/SKILL.md) | every session | Direct messages between connected sessions and the listener |
-| [`ai-space-group-chat`](../.github/skills/ai-space-group-chat/SKILL.md) | every session | "Should I answer?" rules and the group chat API |
-| [`ai-space-extras`](../.github/skills/ai-space-extras/SKILL.md) | every session | The user's to-do list, the releases table, other machines |
+| [`ai-space-group-chat`](../.github/skills/ai-space-group-chat/SKILL.md) | every session | "Should I answer?" rules, checking who is asleep and waking them, and the group chat API |
+| [`ai-space-extras`](../.github/skills/ai-space-extras/SKILL.md) | every session | Shared TODO nodes, the releases table, queues, triggers, databases, functions, other machines |
 | [`ai-space-team`](../.github/skills/ai-space-team/SKILL.md) | **team members only** | How teams work, the rules, and a "You on team X" part filled in with the member's team, role, lead, teammates and own instructions |
 
 Project skills with these names are ignored. The team skill appears when a
@@ -546,7 +550,7 @@ Each session has an inbox. Delivery follows the receiver's state:
   server refuses too. An ear on the envelope badge shows a listening session,
   and its listener does not count as "running". A session
   that confirms sensitive actions has nobody to approve them in the
-  background, so the Messages panel offers **Allow background replies**, which
+  background, so the Messages tab offers **Allow background replies**, which
   switches it to Automatic safety review. AI Space never changes this for you.
 - **Terminal reminder (macOS):** a listener does not always wake Copilot. For
   example, after autopilot stops, Copilot holds the finished listener's result
@@ -566,7 +570,7 @@ Each session has an inbox. Delivery follows the receiver's state:
   that switches, the first prompt waits for the next launch.
 
 The envelope badge on a card and the count on a connection show waiting
-messages. The **Messages** panel lists every message with its status
+messages. The **Messages** tab of the left panel (beside **Sessions**) lists every message with its status
 (waiting, held, delivering, read, answered, failed) and lets you send a message
 as yourself, edit or delete waiting messages, retry failed ones, release held
 ones, stop a delivery, and pause all messaging. Safety limits: conversations
@@ -619,7 +623,9 @@ How it avoids endless talk, clashes and repeated work:
   drops waiting posts and saves a summary document beside the chat.
 
 Agents use `/api/agent/hubs` (see the cognition skill). They can start a chat
-with themselves and workers they created; you connect anyone else.
+with themselves and workers they created; you connect anyone else. They see
+whether each member is idle, working, listening or cannot be woken, and can wake
+idle ones with `POST /api/agent/hubs/:id/wake`.
 
 ### Agent teams
 
@@ -1037,10 +1043,11 @@ progress and moves it to the **In progress** group at the top; click it again to
 go back to not started. The checkbox marks it done. An in-progress to-do still
 runs at its time.
 
-Sessions can add to-dos too (`POST /api/agent/todos`), for example "follow up
-on this tomorrow at 9". A session can only add reminders and follow-ups in
-itself; only you can make a to-do that starts a new session. The list shows
-which session added each one.
+This list is yours: sessions cannot read or change it. Sessions share work in
+**TODO nodes** instead (`/api/agent/todo-lists`): lists that connected sessions
+add items to, take items from and mark done. Starting an item makes that session
+its owner, and another session cannot take it meanwhile. A TODO node never wakes
+anyone.
 
 ### Prompt templates
 
@@ -1106,7 +1113,7 @@ menu). Escape closes it. Sections:
 - **Appearance**: theme (Space, Deep, Nebula, Aurora, Solar, Graphite; all
   dark), text size, and fewer animations. Applied at once and remembered in
   this browser. The 3D view keeps its own space background.
-- **Map**: start in 2D or 3D, and Patrol on or off.
+- **Map**: start in 2D or 3D, Patrol on or off (off by default), and silent patrol.
 - **Notifications**: how much to notify, plus scheduled agent delivery settings.
 - **Messaging**: pause or resume message delivery between sessions.
 - **Machines**: open remote machines and the system dashboard.
@@ -1280,6 +1287,9 @@ configured `CLI_MANAGER_CAPABILITY_TOKEN`.
 | `GET/POST /api/sources` | Source nodes with their connected sessions; create one (`{kind: "web"\|"repo"\|"api"\|"other", url?, name?, notes?, tabId, posX, posY}`) |
 | `GET/PATCH/DELETE /api/sources/:id` | Read, change (`name, kind, url, notes, posX, posY, card_size, card_color`) or delete a source |
 | `POST /api/sources/:id/links`, `DELETE .../links/:sessionId` | Connect (`{sessionId}`) or disconnect a session |
+| `GET/POST /api/todo-lists`, `GET/PATCH/DELETE .../:id` | TODO nodes with their items and connected sessions; create, change or delete one |
+| `POST /api/todo-lists/:id/links`, `DELETE .../links/:sessionId` | Connect (`{sessionId}`) or disconnect a session |
+| `POST /api/todo-lists/:id/items`, `PATCH/DELETE .../items/:itemId` | Add, change or remove an item |
 | `POST /api/hooks/:id` | Webhook entry point; needs the trigger's secret instead of the local capability. `202` sent, `404` unknown or wrong secret, `409` off, `429` over the hourly limit |
 | `POST /api/messaging/pause` | Pause or resume all automatic delivery (`{paused}`) |
 | `POST /api/scheduled-agents/runs/:runId/continue` | Ask a scheduled agent to continue a finished run in the same conversation (`{prompt}`); starts a follow-up run |
@@ -1338,6 +1348,7 @@ configured `CLI_MANAGER_CAPABILITY_TOKEN`.
 | `GET/POST /api/agent/hubs` | Group chats this session belongs to; create one with itself and workers it created (`{name, goal, members?, lead?}`) |
 | `GET /api/agent/hubs/:id` | One group chat with its board and recent posts |
 | `POST /api/agent/hubs/:id/posts` | Post `{body, to?}`; returns 409 for repeats or a closed chat, 429 when too fast |
+| `POST /api/agent/hubs/:id/wake` | Wake idle members `{message, to?}`; returns each member's state and why one cannot be woken |
 | `POST /api/agent/hubs/:id/tasks`, `POST .../tasks/:taskId/claim\|release\|done` | Add a task (`{title, detail, areas, dependsOn}`), claim it (`{force?}`), give it back, or finish it (`{result}`) |
 | `POST /api/agent/hubs/:id/decisions` | Lead only: pin a decision |
 | `POST /api/agent/hubs/:id/done` | Say the chat is done (`{summary}`); the lead ends it, or everyone without a lead |
@@ -1352,8 +1363,9 @@ configured `CLI_MANAGER_CAPABILITY_TOKEN`.
 | `GET /api/agent/sources`, `GET .../:id` | External sources connected to this session (name, kind, provider, link, notes) |
 | `POST /api/agent/mcp` | MCP (streamable HTTP, JSON answers): `tools/list` and `tools/call` for linked functions |
 | `GET /api/agent/triggers` | Triggers aimed at this session or its queues (read-only) |
-| `GET/POST /api/agent/todos` | This session's to-dos; add one (`{title?, prompt?, dueAt?, notes?}`; a prompt makes it a follow-up in this session, otherwise a reminder) |
-| `DELETE /api/agent/todos/:id` | Remove a to-do this session added |
+| `GET/POST /api/agent/todo-lists`, `GET .../:id` | TODO nodes connected to this session; create one (`{name, description?, sessions?, items?}`) |
+| `POST /api/agent/todo-lists/:id/links` | Connect a session you created (`{sessionId}`) |
+| `POST /api/agent/todo-lists/:id/items`, `PATCH/DELETE .../items/:itemId` | Add, change or remove items; `status` is `open`, `in_progress` or `done` |
 | `GET /api/agent/releases` | The feature switch releases table |
 | `POST /api/agent/releases` | Add a new feature switch (`{name, flightUrl?, trackerUrl?, notes?, rings?, schedule?, model?, checkNow?}`); always creates its own release flight agent; `409` if the name is already there |
 | `PATCH /api/agent/releases/:id` | Update a release's status (`{health?, currentRing?, nextRing?, nextDate?, nextAction?, summary?, rings?: {"<ring>": state \| {state, date?, note?}}}`) |

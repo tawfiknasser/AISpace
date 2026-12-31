@@ -151,7 +151,7 @@ async function main() {
 
   // Send a message as the user; Beta wakes in the background and replies
   await click('button[aria-label="Messages"]');
-  await selector('[data-panel="messages"]');
+  await selector('[data-messages-panel]');
   await setField('[aria-label="Send to"]', beta.id);
   await setField('[aria-label="Message"]', 'MSG_TEST_REPLY please confirm');
   await until('send is enabled', () => cdp!.evaluate(`!document.querySelector('[aria-label="Send (⌘/Ctrl+Enter)"]').disabled`));
@@ -180,16 +180,17 @@ async function main() {
   await screenshot('messaging-panel');
 
   // The edge pill opens the receiver's messages
-  await click('[data-panel="messages"] [aria-label="Close messages"]');
+  await click('[role="tablist"][aria-label="Left panel"] [role="tab"]:first-child');
+  await until('the Sessions tab is back', () => cdp!.evaluate(`!document.querySelector('[data-messages-panel]')`));
   await click('[aria-label^="Messages on this connection"]');
   await until('panel scoped to Beta', () => cdp!.evaluate(
-    `document.querySelector('[data-panel="messages"]')?.querySelector('p')?.textContent === 'Beta'`));
+    `document.querySelector('[aria-label="Show messages for"]')?.value === ${JSON.stringify(beta.id)}`));
 
   // One arrow is a two-way connection: the edge shows ⇄ and there is no one-way switch
   assert.equal(await cdp!.evaluate(`!!document.querySelector('[aria-label^="Messages on this connection"] [data-two-way]')`), true);
-  assert.equal(await cdp!.evaluate(`!!document.querySelector('[data-panel="messages"] [aria-label="Make one-way"]')`), false);
-  assert.equal(await cdp!.evaluate(`!!document.querySelector('[data-panel="messages"] [aria-label="two-way"]')`), true);
-  await click('[data-panel="messages"] [aria-label="Remove connection"]');
+  assert.equal(await cdp!.evaluate(`!!document.querySelector('[data-messages-panel] [aria-label="Make one-way"]')`), false);
+  assert.equal(await cdp!.evaluate(`!!document.querySelector('[data-messages-panel] [aria-label="two-way"]')`), true);
+  await click('[data-messages-panel] [aria-label="Remove connection"]');
   await until('connection removed from the canvas', () => cdp!.evaluate(
     `!document.querySelector('[aria-label$="messaging connection"]')`));
   assert.equal((await api<Messaging>('/api/messaging')).channels.length, 0);
