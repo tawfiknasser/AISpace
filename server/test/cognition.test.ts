@@ -153,7 +153,7 @@ async function main() {
   assert.equal(graph.project?.name, 'Cognition project');
   assert.equal(graph.project?.context, 'Investigate and record verified evidence.');
   assert.deepEqual(graph.skills.map((skill) => skill.name),
-    ['ai-space-cognition', 'ai-space-messages', 'ai-space-group-chat', 'ai-space-extras']);
+    ['ai-space-cognition', 'ai-space-patterns', 'ai-space-messages', 'ai-space-group-chat', 'ai-space-extras']);
   assert.ok(!fs.existsSync(path.join(workspaces, owner.id, '.github/skills/ai-space-team')), 'the team skill is for team members only');
 
   type SessionSkill = { name: string; source: string; enabled: boolean; switchable: boolean };
@@ -161,7 +161,7 @@ async function main() {
   assert.ok(fs.existsSync(extrasPath));
   const listed = await request<SessionSkill[]>(`/api/sessions/${owner.id}/skills`);
   assert.deepEqual(listed.map((skill) => [skill.name, skill.source, skill.enabled]), [
-    ['ai-space-cognition', 'built-in', true], ['ai-space-messages', 'built-in', true],
+    ['ai-space-cognition', 'built-in', true], ['ai-space-patterns', 'built-in', true], ['ai-space-messages', 'built-in', true],
     ['ai-space-group-chat', 'built-in', true], ['ai-space-extras', 'built-in', true],
   ]);
   await request(`/api/sessions/${owner.id}/skills/ai-space-team`, 'PUT', { enabled: false }, undefined, 404);

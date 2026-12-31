@@ -146,6 +146,7 @@ import { remoteDatabasesRouter } from './nodes/databases/remote-databases';
 import { buildPatternFile, getPatternName, listPatterns, MAX_PATTERN_GOAL, startPattern } from './automation/agentic-patterns';
 import { exportSpace, importSpace, listExportChoices, spaceFileName, summarizeSpaceFile, SpaceTransferError } from './projects/space-transfer';
 import { agentFunctionsRouter, agentMcpRouter, functionsRouter, initFunctions } from './nodes/functions';
+import { agentTodoListsRouter, initTodoLists, todoListsForSession, todoListsRouter } from './nodes/todo-lists';
 import { agentSourcesRouter, initSources, setSourceSessionsChangedHandler, sourcesForSession, sourcesRouter } from './nodes/sources';
 import {
   CAPTAIN_NAME, CaptainError, agentCaptainRouter, askCaptainInPanel, captainSessionId, clearCaptainTurns, configureCaptainRuns,
@@ -167,7 +168,7 @@ import {
   getDocFolder, listDocFolders, takeOutDocument, updateDocFolder,
 } from './nodes/documents/doc-folders';
 import {
-  agentTodosRouter, configureTodos, startTodos, todosRouter, type TodoFireResult, type TodoRow,
+  configureTodos, startTodos, todosRouter, type TodoFireResult, type TodoRow,
 } from './automation/todos';
 import {
   CustomDefinitionError, getCustomDefinitionTemplates,
@@ -321,6 +322,7 @@ function syncWorkspace(sessionId: string): void {
         url: source.url,
         notes: source.notes,
       })),
+      todoLists: todoListsForSession(sessionId).map(({ id, name, description }) => ({ id, name, description })),
       worktree: getWorktreeForSession(sessionId),
       teams: teamsForWorkspace(sessionId),
       disabledSkills: getDisabledSkills(sessionId),
@@ -2542,7 +2544,6 @@ configureTodos({
   onNotification: (notice) => broadcast({ type: 'todos:notification', notice }),
 });
 app.use('/api/todos', todosRouter());
-app.use('/api/agent/todos', agentTodosRouter((req, res) => requireAgent(req, res)));
 
 // --- Captain: one session per project that reads the whole space ---
 
@@ -3541,6 +3542,8 @@ app.use('/api/functions', functionsRouter());
 app.use('/api/agent/functions', agentFunctionsRouter());
 app.use('/api/sources', sourcesRouter());
 app.use('/api/agent/sources', agentSourcesRouter());
+app.use('/api/todo-lists', todoListsRouter());
+app.use('/api/agent/todo-lists', agentTodoListsRouter(canCognitionManageNode, broadcastGraphEvent));
 app.use('/api/agent/mcp', agentMcpRouter());
 app.use('/api/hooks', express.text({ type: ['text/*'], limit: '256kb' }), webhookRouter());
 
@@ -5042,6 +5045,10 @@ initTriggers();
 initDatabases({ positionBeside: (session) => nodePositionBeside(session) });
 initFunctions();
 initSources();
+initTodoLists({
+  positionBeside: (session) => nodePositionBeside(session),
+  onSessionsChanged: (sessionIds) => { for (const id of sessionIds) syncWorkspace(id); },
+});
 setSourceSessionsChangedHandler((sessionIds) => { for (const id of sessionIds) syncWorkspace(id); });
 initHubs({
   positionBeside: (session) => nodePositionBeside(session),

@@ -5,7 +5,7 @@ import { CARD_COLORS, CARD_SIZES, agoLabel, type CardColor, type CardSize } from
 
 export interface NodeMenuTarget {
   id: string;
-  kind: 'session' | 'document' | 'hub' | 'queue' | 'trigger' | 'database' | 'function' | 'source';
+  kind: 'session' | 'document' | 'hub' | 'queue' | 'trigger' | 'database' | 'function' | 'source' | 'todoList';
   name: string;
   cardSize: string | null;
   cardColor: string | null;
@@ -26,7 +26,7 @@ interface Props {
   extra?: React.ReactNode;
 }
 
-const KIND_LABEL: Record<NodeMenuTarget['kind'], string> = { session: 'Session', document: 'Document', hub: 'Group chat', queue: 'Queue', trigger: 'Trigger', database: 'Database', function: 'Function', source: 'Source' };
+const KIND_LABEL: Record<NodeMenuTarget['kind'], string> = { session: 'Session', document: 'Document', hub: 'Group chat', queue: 'Queue', trigger: 'Trigger', database: 'Database', function: 'Function', source: 'Source', todoList: 'TODO list' };
 const MARGIN = 8;
 
 /** Right-click menu for a map node: focus, card size, card color and when it was last active. */

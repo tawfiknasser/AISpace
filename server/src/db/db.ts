@@ -1003,6 +1003,42 @@ function initSchema() {
       PRIMARY KEY (source_id, session_id)
     );
 
+    -- TODO nodes: a shared checklist for linked sessions. Separate from the user's own todo_items.
+    CREATE TABLE IF NOT EXISTS todo_nodes (
+      id TEXT PRIMARY KEY,
+      tab_id TEXT REFERENCES tabs(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      position_x REAL NOT NULL DEFAULT 0,
+      position_y REAL NOT NULL DEFAULT 0,
+      card_size TEXT,
+      card_color TEXT,
+      created_by_session_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS todo_node_links (
+      list_id TEXT NOT NULL REFERENCES todo_nodes(id) ON DELETE CASCADE,
+      session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (list_id, session_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS todo_node_items (
+      id TEXT PRIMARY KEY,
+      list_id TEXT NOT NULL REFERENCES todo_nodes(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'in_progress', 'done')),
+      owner_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+      added_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      done_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_todo_node_items_list ON todo_node_items(list_id);
+
     -- One captain per project tab: a session that reads the whole space to answer questions about it.
     CREATE TABLE IF NOT EXISTS tab_captains (
       tab_id TEXT PRIMARY KEY REFERENCES tabs(id) ON DELETE CASCADE,

@@ -37,6 +37,7 @@ const NODE_TYPES: Record<string, { table: string; label: string }> = {
   databases: { table: 'database_nodes', label: 'database' },
   functions: { table: 'function_nodes', label: 'function' },
   sources: { table: 'source_nodes', label: 'source' },
+  'todo-lists': { table: 'todo_nodes', label: 'TODO list' },
 };
 
 const one = (sql: string, ...args: unknown[]): Row | null => (getDb().prepare(sql).get(...args) as Row | undefined) ?? null;
@@ -370,7 +371,7 @@ const RULES: Rule[] = [
   },
   // --- Group chats, queues, triggers, databases, functions --------------------
   {
-    method: 'POST', path: /^\/api\/(hubs|teams|queues|triggers|databases|functions|sources)$/,
+    method: 'POST', path: /^\/api\/(hubs|teams|queues|triggers|databases|functions|sources|todo-lists)$/,
     after: ({ match, body }) => {
       const type = NODE_TYPES[match[1]];
       const id = createdId(body);
@@ -379,7 +380,7 @@ const RULES: Rule[] = [
     },
   },
   {
-    method: 'PATCH', path: /^\/api\/(hubs|teams|queues|triggers|databases|functions|sources)\/([^/]+)$/,
+    method: 'PATCH', path: /^\/api\/(hubs|teams|queues|triggers|databases|functions|sources|todo-lists)\/([^/]+)$/,
     before: (m) => one(`SELECT * FROM ${NODE_TYPES[m[1]].table} WHERE id = ?`, m[2]),
     after: ({ match, before }) => {
       const type = NODE_TYPES[match[1]];
@@ -394,7 +395,7 @@ const RULES: Rule[] = [
     },
   },
   {
-    method: 'DELETE', path: /^\/api\/(hubs|teams|queues|triggers|databases|functions|sources)\/([^/]+)$/,
+    method: 'DELETE', path: /^\/api\/(hubs|teams|queues|triggers|databases|functions|sources|todo-lists)\/([^/]+)$/,
     before: (m) => one(`SELECT id, name, tab_id FROM ${NODE_TYPES[m[1]].table} WHERE id = ?`, m[2]),
     after: ({ match, before }) => {
       const type = NODE_TYPES[match[1]];

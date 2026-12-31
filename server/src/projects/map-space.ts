@@ -46,7 +46,7 @@ export function mapCards(tabId: string | null, excludeIds: Iterable<string> = []
     sized(row.card_size, (row as Row & { kind: string }).kind === 'document' ? DOCUMENT : SESSION));
   add(db.prepare('SELECT id, position_x, position_y FROM doc_folders WHERE tab_id IS ?').all(tabId) as Row[], () => FOLDER);
   add(db.prepare('SELECT id, position_x, position_y FROM message_hubs WHERE tab_id IS ?').all(tabId) as Row[], () => SMALL_CARD);
-  for (const table of ['work_queues', 'triggers', 'database_nodes', 'function_nodes', 'source_nodes']) {
+  for (const table of ['work_queues', 'triggers', 'database_nodes', 'function_nodes', 'source_nodes', 'todo_nodes']) {
     add(db.prepare(`SELECT id, position_x, position_y, card_size FROM ${table} WHERE tab_id IS ?`).all(tabId) as Row[],
       (row) => sized(row.card_size, SMALL_CARD));
   }

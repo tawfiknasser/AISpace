@@ -1,6 +1,6 @@
 ---
 name: ai-space-extras
-description: "Smaller AI Space tools: add follow-ups and reminders to the user's to-do list, add, read and update the feature switch releases table, work through queue nodes, read your trigger nodes, read and write SQLite database nodes, call deterministic function nodes, and run workers on other connected machines or codespaces. Use when the user asks to be reminded or to come back to something later, asks about a feature switch rollout, adds a new feature switch, when a queue or trigger wakes you, when you need to hand a list of work to workers, when you share structured data through a database node, when a function node is linked to you, or when work needs another OS or computer."
+description: "Smaller AI Space tools: share TODO nodes with other sessions, add, read and update the feature switch releases table, work through queue nodes, read your trigger nodes, read and write SQLite database nodes, call deterministic function nodes, and run workers on other connected machines or codespaces. Use when sessions need one shared checklist, when a TODO node is linked to you, when the user asks about a feature switch rollout, adds a new feature switch, when a queue or trigger wakes you, when you need to hand a list of work to workers, when you share structured data through a database node, when a function node is linked to you, or when work needs another OS or computer."
 ---
 
 # AI Space extras
@@ -9,36 +9,32 @@ Use your own session token from your generated instructions for every call
 (`AI_SPACE_API` and `AI_SPACE_TOKEN` in the examples). The graph actions
 (`create_session`, `fork_self`, `update_node`) are in the `ai-space-cognition` skill.
 
-## Add to the user's to-do list
+## TODO nodes
 
-The user has a to-do list in AI Space (the **To-do** button). When the user
-asks you to remind them, or to come back to something later ("follow up on
-this tomorrow morning"), add a to-do instead of trying to wait:
+A **TODO node** is a checklist on the map, shared by the sessions connected to
+it. Use one when a few sessions work toward the same goal and need to see what is
+left and who has what.
 
-- `POST /api/agent/todos` with `{"title","dueAt","prompt","notes"}`.
-  `dueAt` is an ISO date and time with an offset (for example
-  `2026-12-02T09:00:00+02:00`); leave it out for "anytime".
-- With a `prompt` it is a follow-up: at `dueAt`, AI Space opens **your own**
-  terminal and runs the `prompt` in this conversation. If you are busy or
-  already open, it goes into your inbox as a message. Write the prompt so it
-  stands alone: what to check and what to do next.
-- Without a `prompt` it only reminds the user.
-- Only the user can make a to-do that starts a brand-new session; ask them to
-  add it in the To-do list if that is what they want.
-- `GET /api/agent/todos` lists the to-dos you added (each has a `status`:
-  `open`, `in_progress` or `done`, set by the user); `DELETE /api/agent/todos/<id>`
-  removes one of yours. You can have at most 20 open ones (`429` after that).
+- `GET /api/agent/todo-lists`: the lists connected to you, with their items.
+  `GET /api/agent/todo-lists/<id>` for one.
+- `POST /api/agent/todo-lists` with
+  `{"name","description","sessions":[ids],"items":["Write tests",{"title","notes"}]}`
+  creates one next to you, connected to you and to nodes you created.
+- `POST /api/agent/todo-lists/<id>/items` with `{"title","notes"}` or
+  `{"items":[...]}` adds items.
+- `PATCH /api/agent/todo-lists/<id>/items/<item id>` with
+  `{"status":"in_progress"}` **before** you start: that makes you its owner.
+  `409` means another session is on it; take another item. Set `"done"` when it is
+  finished and checked, or `"open"` to give it back. `DELETE` removes an item.
+- `POST /api/agent/todo-lists/<id>/links` with `{"sessionId"}` connects another
+  node you created.
 
-```bash
-curl --fail-with-body --silent --show-error \
-  -H "X-CLI-Manager-Token: $AI_SPACE_TOKEN" \
-  -H "Content-Type: application/json" \
-  --data-binary '{"title":"Check the nightly build","dueAt":"2026-12-02T09:00:00+02:00","prompt":"Check whether last night'"'"'s build passed. If it failed, find the cause and propose a fix."}' \
-  "$AI_SPACE_API/api/agent/todos"
-```
+A TODO node wakes nobody. To hand items to idle workers use a **queue**; to ask
+someone in a group chat, wake them (`ai-space-group-chat`).
 
-Only add to-dos the user asked for or clearly agreed to. Tell the user what you
-added and when it will run.
+The **To-do** list in the toolbar belongs to the user only. Sessions can't read or
+change it. If the user asks you to remind them, say so and suggest they add it to
+their To-do list, where they can also schedule a follow-up in this session.
 
 ## Feature switch releases table
 

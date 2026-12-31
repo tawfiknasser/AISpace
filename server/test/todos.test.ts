@@ -229,36 +229,24 @@ async function main() {
   assert.equal(launches().length, before + 1);
   assert.match(launches().at(-1)!, /-i 'Continue the refactor'/);
 
-  // Sessions add to-dos for themselves through the agent API.
-  const token = tokenFor(session.id);
-  const otherToken = tokenFor(created!.id);
-  assert.equal((await fetch(`${base}/api/agent/todos`)).status, 401);
-  const own = await request<Todo>('/api/agent/todos', 'POST',
-    { prompt: 'Look at the nightly results', dueAt: new Date(Date.now() + 86_400_000).toISOString() }, token, 201);
-  assert.equal(own.action, 'follow_up');
-  assert.equal(own.sessionId, session.id);
-  assert.equal(own.createdBySessionId, session.id);
-  const note = await request<Todo>('/api/agent/todos', 'POST', { title: 'Ask Sam about the release' }, token, 201);
-  assert.equal(note.action, 'remind');
-  // Only the user can make a to-do that starts a new session.
-  await request('/api/agent/todos', 'POST', { prompt: 'Start something new', action: 'prompt' }, token, 403);
   // Control characters never reach the terminal; titles stay on one line.
-  const typed = await request<Todo>('/api/agent/todos', 'POST', { title: 'Two\nlines', prompt: 'Check\u0015 this\r\nnow' }, token, 201);
+  const typed = await request<Todo>('/api/todos', 'POST',
+    { action: 'follow_up', sessionId: session.id, title: 'Two\nlines', prompt: 'Check\u0015 this\r\nnow' }, undefined, 201);
   assert.equal(typed.title, 'Two lines');
   assert.equal(typed.prompt, 'Check this\nnow');
-  await request(`/api/agent/todos/${typed.id}`, 'DELETE', undefined, token, 204);
-  // Cannot aim a follow-up at another session.
-  const aimed = await request<Todo>('/api/agent/todos', 'POST', { prompt: 'x', sessionId: created!.id }, token, 201);
-  assert.equal(aimed.sessionId, session.id);
-  assert.deepEqual((await request<{ todos: Todo[] }>('/api/agent/todos', 'GET', undefined, token)).todos.map((t) => t.id).sort(),
-    [own.id, note.id, aimed.id].sort());
-  assert.equal((await request<{ todos: Todo[] }>('/api/agent/todos', 'GET', undefined, otherToken)).todos.length, 0);
-  await request(`/api/agent/todos/${own.id}`, 'DELETE', undefined, otherToken, 404);
-  await request(`/api/agent/todos/${aimed.id}`, 'DELETE', undefined, token, 204);
-  for (let index = 0; index < 18; index++) {
-    await request('/api/agent/todos', 'POST', { title: `Note ${index}` }, token, 201);
-  }
-  await request('/api/agent/todos', 'POST', { title: 'One too many' }, token, 429);
+  await request(`/api/todos/${typed.id}`, 'DELETE', undefined, undefined, 204);
+
+  // The list belongs to the user: a session's token cannot read or change it.
+  const listBefore = (await request<{ todos: Todo[] }>('/api/todos', 'GET')).todos;
+  const asSession = async (route: string, method: string, body?: unknown) => (await fetch(`${base}${route}`, {
+    method,
+    headers: { 'X-CLI-Manager-Token': tokenFor(session.id), 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })).status;
+  assert.equal(await asSession('/api/agent/todos', 'GET'), 404);
+  assert.equal(await asSession('/api/agent/todos', 'POST', { title: 'From a session' }), 404);
+  assert.equal(await asSession(`/api/agent/todos/${follow.id}`, 'DELETE'), 404);
+  assert.deepEqual((await request<{ todos: Todo[] }>('/api/todos', 'GET')).todos, listBefore);
 
   // Deleting from the board.
   await request(`/api/todos/${later.id}`, 'DELETE', undefined, undefined, 204);

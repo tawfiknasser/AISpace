@@ -1,4 +1,5 @@
 import { parseFolderSnapshots, restoreDocFolders, snapshotDocFolders, type FolderSnapshot } from '../nodes/documents/doc-folders';
+import { parseTodoListSnapshots, restoreTodoLists, snapshotTodoLists, type TodoListSnapshot } from '../nodes/todo-lists';
 import { parseSourceSnapshots, restoreSources, snapshotSources, type SourceSnapshot } from '../nodes/sources';
 import { existingInjectorChoices, getSessionInjectors, getTabInjectors, setSessionInjectors, setTabInjectors } from '../instructions/injectors';
 import { v4 as uuid } from 'uuid';
@@ -82,6 +83,7 @@ interface ProjectSnapshotBody {
   doc_folders?: FolderSnapshot[];
   /** Missing in templates saved before source nodes. */
   sources?: SourceSnapshot[];
+  todo_lists?: TodoListSnapshot[];
   containers: SnapshotContainer[];
   sessions: SnapshotSession[];
   links: SnapshotLink[];
@@ -305,6 +307,7 @@ function captureProject(tabId: string): { sourceTabName: string; snapshot: Proje
     })),
     doc_folders: snapshotDocFolders(tabId, (id) => sessionKeys.get(id)),
     sources: snapshotSources(tabId, (id) => sessionKeys.get(id)),
+    todo_lists: snapshotTodoLists(tabId, (id) => sessionKeys.get(id)),
     links: links.map((link) => ({
       source_key: sessionKeys.get(link.source_session_id)!,
       target_key: sessionKeys.get(link.target_session_id)!,
@@ -482,6 +485,7 @@ function instantiateProject(name: string, snapshot: ProjectSnapshot): ProjectClo
 
   restoreDocFolders(tabId, parseFolderSnapshots(snapshot.doc_folders), (key) => sessionIds[key]);
   restoreSources(tabId, parseSourceSnapshots(snapshot.sources), (key) => sessionIds[key]);
+  restoreTodoLists(tabId, parseTodoListSnapshots(snapshot.todo_lists), (key) => sessionIds[key]);
 
   const insertLink = db.prepare(
     `INSERT INTO context_links

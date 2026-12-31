@@ -10,7 +10,7 @@ import {
 import type { DeliverySettingsView } from '../../lib/projects/scheduledAgents';
 import { useStore } from '../../lib/state/store';
 import { NOTIFICATION_LEVELS, NOTIFICATION_LEVEL_LABELS } from '../../lib/state/notifications';
-import { readPatrolPref } from '../../lib/graph/patrol';
+import { readPatrolPref, readPatrolSilentPref } from '../../lib/graph/patrol';
 import { readPersistedMapMode } from '../../lib/state/uiPersistence';
 import {
   PREF_KEYS, THEMES, UI_SCALES, formatBytes, formatUptime, layoutKeys, readLookPrefs, saveLookPrefs, writePref,
@@ -183,6 +183,7 @@ function AppearanceSection() {
 function MapSection() {
   const [mode, setMode] = useState(() => readPersistedMapMode());
   const [patrol, setPatrol] = useState(() => readPatrolPref());
+  const [patrolSilent, setPatrolSilent] = useState(() => readPatrolSilentPref());
   return (
     <>
       <SectionTitle title="Map" hint="How the space map looks when you open AI Space." />
@@ -195,8 +196,10 @@ function MapSection() {
           <Choice label="Map view" value={mode} options={[{ id: '2d', label: '2D' }, { id: '3d', label: '3D' }] as const}
             onChange={(next) => { setMode(next); writePref(PREF_KEYS.mapMode, next); }} />
         </div>
-        <Toggle label="Patrol ship (3D)" hint="A small ship flies between nodes in 3D and checks they are healthy." checked={patrol}
+        <Toggle label="Patrol ship" hint="A small ship flies between nodes and checks they are healthy. Off by default." checked={patrol}
           onChange={(on) => { setPatrol(on); writePref(PREF_KEYS.patrol, on ? 'on' : 'off'); }} />
+        <Toggle label="Silent patrol" hint="Check nodes without a ship, badges or counts on the map. Results stay in the Patrol panel." checked={patrolSilent}
+          onChange={(on) => { setPatrolSilent(on); writePref(PREF_KEYS.patrolSilent, on ? 'on' : 'off'); }} />
       </div>
     </>
   );

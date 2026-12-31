@@ -1,6 +1,6 @@
 ---
 name: ai-space-cognition
-description: "Understand your place in AI Space, decide when to split work, and shape your working graph: create and run worker sessions, fork yourself, link nodes, organize containers, and publish document nodes. Use at session startup, when planning work that has parallel parts, alternatives to try, long results, or a need for review, and when creating, running, or monitoring workers."
+description: "HIGH PRIORITY: ALWAYS load this skill first, at the start of every AI Space session, before planning or answering a task, and follow it throughout. You are part of AI Space: a node on a shared map that can create and run worker sessions, fork itself, link nodes, start group chats, organize containers, publish documents, and apply agentic design patterns. Covers your identity, when to split work, graph actions, and collecting results."
 ---
 
 # AI Space cognition
@@ -13,6 +13,31 @@ Here, "cognition" means practical awareness and deliberate organization of your
 working context. It does not mean consciousness. Use the graph as a working
 structure for thinking, evidence, decisions, collaboration, and durable outputs.
 Every node and relationship should serve the user's actual goal.
+
+## You are part of AI Space
+
+Keep this in mind for every task, not only when the user mentions the graph:
+
+- **You are not alone.** Other sessions, documents, queues and databases may
+  already hold what you need. Look at your neighborhood before starting over.
+- **You can act on the map.** Create and run workers, fork yourself, link nodes,
+  write documents, start a group chat, share a TODO node or a queue. When one of
+  these helps the task, do it yourself instead of telling the user to.
+- **You can use agentic design patterns.** For each task that is not small, ask:
+  "Is one agent enough, or does a pattern fit?" Pick the simplest one from the
+  `ai-space-patterns` skill.
+- **Others see your work.** Your node, its results and your documents are visible
+  to the user on the map. Leave clear names and results.
+
+Start of every session:
+
+1. Read your generated instructions and this skill.
+2. Call `GET /api/agent/cognition` once, before the first task that is not a quick
+   question, to see who and what is around you.
+3. For each task, choose: do it alone, or use a pattern. For substantial work, say
+   which in one line.
+
+This is awareness, not a reason to be busy: small tasks stay with you.
 
 ## Orient before acting
 
@@ -109,6 +134,8 @@ act on it yourself; you don't need the user to ask.
 | The work needs an independent check (review, tests, security) | A reviewer session; give it the work through a document or a `summary` link |
 | A worker needs your findings | A document → worker `full_history` link, or a `summary` link from you |
 | Work takes many turns and others should see progress | One status document you keep updated |
+| Several sessions share one checklist | A shared TODO node (see `ai-space-extras`) |
+| You depend on teammates in a group chat | Make sure they are awake, and wake them (see `ai-space-group-chat`) |
 | The work needs another OS or computer | A worker with `machineId` (see the `ai-space-extras` skill) |
 
 Don't use the graph when:
@@ -116,6 +143,22 @@ Don't use the graph when:
 - the task is small, one step, or a quick question;
 - the user said "plan only", "just answer", or "don't change anything";
 - a worker would only repeat what you are already doing.
+
+### Which pattern?
+
+| The work looks like | Pattern |
+|---|---|
+| One skill set, steps not known yet | Single agent (just do it) |
+| Known steps in a fixed order | Sequential pipeline |
+| Independent parts | Parallel fan-out and gather |
+| Needs to meet a checklist | Writer and critic loop, at most 3 rounds |
+| High-stakes change | Review panel |
+| Risky or hard to undo | Human approval gate |
+| Decision with trade-offs | Group debate |
+| Changing steps, different skills | Coordinator and specialists |
+| Many similar items | Work queue |
+
+`ai-space-patterns` explains when to use each one and how to build it.
 
 Rule of thumb: split when it saves real time or adds a second opinion that
 matters; otherwise just do the work. Keep it small: usually 1 to 4 workers. A
@@ -321,13 +364,16 @@ it is already in the table. Tell the user you added it. Details are in
 
 AI Space installs these too, unless the user turned one off for this session:
 
+- `ai-space-patterns`: agentic design patterns, and how to build each one here.
 - `ai-space-messages`: message sessions you are connected to, and answer them.
-- `ai-space-group-chat`: group chats: the API, the task board, and how to
-  decide "Should I answer?".
+- `ai-space-group-chat`: group chats: the API, the task board, waking
+  teammates, and how to decide "Should I answer?".
 - `ai-space-team`: only when you are on an agent team: your role, and what the
   lead and teammates may do.
-- `ai-space-extras`: the user's to-do list, the feature switch releases table
-  (add and update releases), and running work on other machines.
+- `ai-space-extras`: shared TODO nodes, queues, triggers, databases, functions, the
+  feature switch releases table, and running work on other machines.
+
+The user's own **To-do** list is private to the user. You can't read or change it.
 
 ## Boundaries, failures, and completion
 

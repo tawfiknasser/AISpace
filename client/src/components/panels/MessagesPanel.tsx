@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, ArrowRight, Mail, Pause, Play, RotateCcw, Send, Square, Trash2, Pencil } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Pause, Play, RotateCcw, Send, Square, Trash2, Pencil } from 'lucide-react';
 import { useStore } from '../../lib/state/store';
 import {
   cancelMessageDelivery, deleteMessageChannel, deleteSessionMessage, editSessionMessage, fetchSessionMessage,
@@ -10,7 +10,6 @@ import type { SessionMessage, SessionMessageStatus } from '../../types';
 import {
   canEditMessage, canRetryMessage, channelsForTab, mailboxFor, STATUS_LABELS, unreadIdsForUser, visibleMessages,
 } from '../../lib/sessions/messagingView';
-import RightPanelFrame from './RightPanelFrame';
 import IconButton from '../common/IconButton';
 import { PromptTemplatesButton } from '../dialogs/PromptTemplates';
 
@@ -120,9 +119,10 @@ function MessageRow({ message, running, onError }: {
   );
 }
 
+/** Messages between this project's sessions: the Messages tab of the left panel. */
 export default function MessagesPanel() {
   const {
-    messaging, messagesSessionId, openMessages, closeMessages, sessions: allSessions, activeTabId,
+    messaging, messagesSessionId, openMessages, sessions: allSessions, activeTabId,
   } = useStore();
   const sessions = useMemo(
     () => allSessions.filter((s) => s.tab_id === activeTabId && s.kind !== 'document'),
@@ -130,7 +130,6 @@ export default function MessagesPanel() {
   );
   const sessionIds = useMemo(() => new Set(sessions.map((s) => s.id)), [sessions]);
   const scope = messagesSessionId && sessionIds.has(messagesSessionId) ? messagesSessionId : null;
-  const scopeSession = sessions.find((s) => s.id === scope) ?? null;
   const messages = useMemo(() => visibleMessages(messaging, sessionIds, scope), [messaging, sessionIds, scope]);
   const channels = useMemo(
     () => channelsForTab(messaging, activeTabId, sessionIds)
@@ -171,47 +170,7 @@ export default function MessagesPanel() {
   };
 
   return (
-    <RightPanelFrame
-      panel="messages"
-      title="Messages"
-      subtitle={scopeSession ? scopeSession.name : 'All sessions in this project'}
-      icon={<Mail size={16} className="text-violet-300" />}
-      widthClass="w-80"
-      onClose={closeMessages}
-      footer={(
-        <div className="border-t border-canvas-border p-3 space-y-1.5">
-          <select
-            value={to}
-            onChange={(event) => setTo(event.target.value)}
-            aria-label="Send to"
-            className="w-full rounded border border-canvas-border bg-canvas-bg px-1.5 py-1 text-xs text-canvas-text"
-          >
-            <option value="">Send to…</option>
-            {sessions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-          <div className="flex items-end gap-1.5">
-            <textarea
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void send(); }}
-              rows={2}
-              placeholder="Message as you"
-              aria-label="Message"
-              className="flex-1 resize-none rounded border border-canvas-border bg-canvas-bg p-1.5 text-xs text-canvas-text focus:border-violet-400 focus:outline-none"
-            />
-            <IconButton
-              onClick={() => void send()}
-              disabled={sending || !to || !draft.trim()}
-              tooltip="Send (⌘/Ctrl+Enter)"
-              className="p-2 rounded bg-violet-500/20 text-violet-300 hover:bg-violet-500/30 disabled:opacity-40"
-            >
-              <Send size={13} />
-            </IconButton>
-          </div>
-          <PromptTemplatesButton value={draft} onChange={setDraft} />
-        </div>
-      )}
-    >
+    <div className="flex min-h-0 flex-1 flex-col" data-messages-panel="">
       <div className="flex items-center gap-2 px-3 py-2 border-b border-canvas-border text-[11px]">
         <select
           value={scope ?? ''}
@@ -299,6 +258,37 @@ export default function MessagesPanel() {
           </ul>
         )}
       </div>
-    </RightPanelFrame>
+      <div className="border-t border-canvas-border p-3 space-y-1.5">
+        <select
+          value={to}
+          onChange={(event) => setTo(event.target.value)}
+          aria-label="Send to"
+          className="w-full rounded border border-canvas-border bg-canvas-bg px-1.5 py-1 text-xs text-canvas-text"
+        >
+          <option value="">Send to…</option>
+          {sessions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+        <div className="flex items-end gap-1.5">
+          <textarea
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void send(); }}
+            rows={2}
+            placeholder="Message as you"
+            aria-label="Message"
+            className="min-w-0 flex-1 resize-none rounded border border-canvas-border bg-canvas-bg p-1.5 text-xs text-canvas-text focus:border-violet-400 focus:outline-none"
+          />
+          <IconButton
+            onClick={() => void send()}
+            disabled={sending || !to || !draft.trim()}
+            tooltip="Send (⌘/Ctrl+Enter)"
+            className="p-2 rounded bg-violet-500/20 text-violet-300 hover:bg-violet-500/30 disabled:opacity-40"
+          >
+            <Send size={13} />
+          </IconButton>
+        </div>
+        <PromptTemplatesButton value={draft} onChange={setDraft} />
+      </div>
+    </div>
   );
 }

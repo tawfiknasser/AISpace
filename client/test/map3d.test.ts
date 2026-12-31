@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import type { Container, ContextLink, DatabaseNode, FunctionNode, MessageChannel, MessageHub, Session, Trigger, WorkQueue } from '../src/types';
+import type { Container, ContextLink, DatabaseNode, FunctionNode, MessageChannel, MessageHub, Session, TodoListNode, Trigger, WorkQueue } from '../src/types';
 
 const backing = new Map<string, string>();
 (globalThis as any).window = {
@@ -334,6 +334,16 @@ check('agent graph changes on this map land on the timeline with a caption while
   assert.equal(captionAt(marks, 0.22)?.id, 'a');
   assert.equal(captionAt(marks, 0.4), null);
   assert.equal(captionAt(marks, 0.61)?.id, 'b');
+});
+
+check('TODO lists become nodes joined to the sessions that share them', () => {
+  const list = {
+    id: 'l', name: 'Release', description: '', position_x: 400, position_y: 0, created_at: '', updated_at: '', items: [],
+    links: [{ list_id: 'l', session_id: 'a', session_name: 'a', created_at: '' }, { list_id: 'l', session_id: 'gone', session_name: 'gone', created_at: '' }],
+  } as unknown as TodoListNode;
+  const built = buildMapScene({ sessions: [session('a', 0, 0)], containers: [], links: [], channels: [], hubs: [], todoLists: [list], flow: null });
+  assert.equal(built.nodes.find((n) => n.id === 'l')?.kind, 'todoList');
+  assert.deepEqual(built.edges.filter((e) => e.id.startsWith('todoList:')).map((e) => e.id), ['todoList:l:a']);
 });
 
 check('queues and triggers become nodes with arrows in the work direction', () => {

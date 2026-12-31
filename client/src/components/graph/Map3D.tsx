@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bird, ChevronsDown, ChevronsUp, Crown, FileText, Globe, Info, LocateFixed, MessagesSquare, Minus, Move, Orbit, Plus,
-  RotateCcw, RotateCw, Rocket, Users, ListOrdered, Zap, Database, SquareFunction, Link2,
+  RotateCcw, RotateCw, Rocket, Users, ListOrdered, ListTodo, Zap, Database, SquareFunction, Link2,
   AlarmClock,
 } from 'lucide-react';
 import type { MessagingState, MessageHub, Session, SessionMessage } from '../../types';
@@ -16,7 +16,7 @@ import {
 } from '../../lib/graph/map3d';
 import { mixColor, teamFlagsFor } from '../../lib/sessions/messagingView';
 import { LIVE_FLIGHT_MS, Timeline, useMapTimeline, type MapClock } from './MapTimeline';
-import { PatrolBadge, PatrolButton, PatrolPanel, usePatrolSummary, type Patrol } from './Patrol';
+import { PatrolBadge, type Patrol } from './Patrol';
 import { PatrolShip } from './Patrol3D';
 import type { PatrolReport } from '../../lib/graph/patrol';
 import { GlowMaterial, SPACE_OBJECT_KINDS, SPACE_OBJECT_LIFT, SPACE_OBJECT_REACH, SpaceObject, glow } from './SpaceObjects3D';
@@ -311,7 +311,7 @@ function NodeCard({ node, session, hub, messaging, active, dim, patrol, scanning
     const working = hub.members.filter((member) => !member.muted).length;
     detail = <>{hub.is_team ? <Users size={10} /> : <MessagesSquare size={10} />}{hub.is_team ? 'Team' : 'Group chat'} · {working} member{working === 1 ? '' : 's'}{hub.activity === 'talking' && ' · talking'}</>;
   } else if (node.detail) {
-    detail = <>{node.kind === 'queue' ? <ListOrdered size={10} /> : node.kind === 'database' ? <Database size={10} /> : node.kind === 'function' ? <SquareFunction size={10} /> : node.kind === 'source' ? <Link2 size={10} /> : node.kind === 'agent' ? <AlarmClock size={10} /> : <Zap size={10} />}{node.detail}</>;
+    detail = <>{node.kind === 'queue' ? <ListOrdered size={10} /> : node.kind === 'database' ? <Database size={10} /> : node.kind === 'function' ? <SquareFunction size={10} /> : node.kind === 'source' ? <Link2 size={10} /> : node.kind === 'todoList' ? <ListTodo size={10} /> : node.kind === 'agent' ? <AlarmClock size={10} /> : <Zap size={10} />}{node.detail}</>;
   } else if (node.kind === 'document') {
     detail = <><FileText size={10} />Document{session?.document ? ` · ${session.document.line_count} lines` : ''}</>;
   } else if (session) {
@@ -872,7 +872,7 @@ function Scene({
         );
       })}
       <Flights events={flightEvents} replayEvents={replayEvents} nodeById={nodeById} clock={clock} />
-      {patrol.enabled && <PatrolShip patrol={patrol} nodeById={nodeById} center={scene.center} />}
+      {patrol.visible && <PatrolShip patrol={patrol} nodeById={nodeById} center={scene.center} />}
       {shown.nodes.map((node) => (
         <MapNode
           key={node.id}
@@ -882,8 +882,8 @@ function Scene({
           messaging={messaging}
           active={activeSessionId === node.id}
           dim={!!focus && !focus.nodes.has(node.id)}
-          patrol={patrol.enabled ? patrol.reports.get(node.id) : undefined}
-          scanning={patrol.enabled && patrol.leg?.phase === 'scanning' && patrol.leg.id === node.id}
+          patrol={patrol.visible ? patrol.reports.get(node.id) : undefined}
+          scanning={patrol.visible && patrol.leg?.phase === 'scanning' && patrol.leg.id === node.id}
           onOpen={() => { flyTo(node); onOpen(node); }}
           onHover={(hovering) => setHovered((current) => (hovering ? node.id : current === node.id ? null : current))}
         />
@@ -1060,9 +1060,7 @@ export default function Map3D(props: Map3DProps) {
   const [autoRotate, setAutoRotate] = useState(false);
   const [fly, setFly] = useState(false);
   const [legend, setLegend] = useState(false);
-  const [patrolOpen, setPatrolOpen] = useState(false);
   const { patrol } = props;
-  const { names: patrolNames, tally: patrolTally } = usePatrolSummary(patrol, props.scene.nodes);
   const root = useRef<HTMLDivElement>(null);
   const held = useRef<HeldMoves>({ keys: new Set(), pad: null });
 
@@ -1157,24 +1155,9 @@ export default function Map3D(props: Map3DProps) {
         <Timeline timeline={timeline} view="3d" />
       </div>
       <div className="pointer-events-none absolute bottom-3 right-3 z-50 flex flex-col items-end gap-2">
-        {patrolOpen && (
-          <PatrolPanel
-            patrol={patrol}
-            names={patrolNames}
-            onOpen={(id) => { const node = props.scene.nodes.find((item) => item.id === id); if (node) props.onOpen(node); }}
-            onClose={() => setPatrolOpen(false)}
-          />
-        )}
         {legend && <Legend />}
         <div className="flex items-center gap-2">
-          <PatrolButton
-            patrol={patrol}
-            tally={patrolTally}
-            open={patrolOpen}
-            onClick={() => { setPatrolOpen((on) => !on); setLegend(false); }}
-            className={overlayButton}
-          />
-          <button type="button" data-map3d-legend-toggle="" aria-pressed={legend} onClick={() => { setLegend((on) => !on); setPatrolOpen(false); }} className={overlayButton} title="What the shapes and colors mean">
+          <button type="button" data-map3d-legend-toggle="" aria-pressed={legend} onClick={() => setLegend((on) => !on)} className={overlayButton} title="What the shapes and colors mean">
             <Info size={12} />
             Legend
           </button>

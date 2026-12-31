@@ -1,6 +1,6 @@
 import { matchesMedia, TOUCH_QUERY } from '../../lib/state/responsive';
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlarmClock, Box, Cloud, Crosshair, Database as DatabaseIcon, FilePlus2, FolderInput, FolderPlus, GitBranch, Hand, Link2, ListOrdered, Mail, MessagesSquare, Server, Square, SquareFunction, Users, Workflow, X, Zap } from 'lucide-react';
+import { AlarmClock, Box, Cloud, Crosshair, Database as DatabaseIcon, FilePlus2, FolderInput, FolderPlus, GitBranch, Hand, Link2, ListOrdered, ListTodo, Mail, MessagesSquare, Server, Square, SquareFunction, Users, Workflow, X, Zap } from 'lucide-react';
 import {
   ReactFlow,
   Background,
@@ -38,6 +38,7 @@ import DatabaseNode, { DATABASE_COLOR, REMOTE_DATABASE_COLOR } from '../nodes/Da
 import { ADD_REMOTE_DATABASE_EVENT } from '../spaces/RemoteDatabasesSection';
 import FunctionNode, { DEFAULT_FUNCTION_CODE, FUNCTION_COLOR } from '../nodes/FunctionNode';
 import SourceNode, { SOURCE_COLOR, SOURCE_KINDS, SourceIcon } from '../nodes/SourceNode';
+import TodoListNode, { TODO_LIST_COLOR } from '../nodes/TodoListNode';
 import ScheduledAgentNode, { SCHEDULED_AGENT_COLOR, agentNextText } from '../nodes/ScheduledAgentNode';
 import type { ScheduledAgent } from '../../lib/projects/scheduledAgents';
 import TriggerNode, { TRIGGER_COLOR, TRIGGER_KIND_LABEL, TriggerKindIcon } from '../nodes/TriggerNode';
@@ -56,12 +57,13 @@ import {
   createDatabase, updateDatabase, deleteDatabase, setDatabaseLink, removeDatabaseLink,
   createFunction, updateFunction, deleteFunction, setFunctionLink, removeFunctionLink,
   createSource, updateSource, deleteSource, setSourceLink, removeSourceLink,
+  createTodoList, updateTodoList, deleteTodoList, setTodoListLink, removeTodoListLink,
   createTrigger, updateTrigger, deleteTrigger, addTriggerTarget, removeTriggerTarget,
   fetchScheduledAgents, moveScheduledAgentNode, setScheduledAgentSpace,
   createDocFolder, updateDocFolder, fileDocuments, gatherSessionDocuments,
 } from '../../lib/api/api';
-import type { AgentFlow, Session, ContextLink, Container, MessageChannel, MessagingState, MessageHub, SessionMessage, WorkQueue, DatabaseNode as DatabaseNodeData, FunctionNode as FunctionNodeData, SourceNode as SourceNodeData, SourceKind, Trigger, TriggerKind, DocFolder } from '../../types';
-import { channelPending, channelsForTab, unreadForUser } from '../../lib/sessions/messagingView';
+import type { AgentFlow, Session, ContextLink, Container, MessageChannel, MessagingState, MessageHub, SessionMessage, WorkQueue, DatabaseNode as DatabaseNodeData, FunctionNode as FunctionNodeData, SourceNode as SourceNodeData, SourceKind, TodoListNode as TodoListData, Trigger, TriggerKind, DocFolder } from '../../types';
+import { channelPending, channelsForTab } from '../../lib/sessions/messagingView';
 import { isSessionContainer, type CustomDefinition } from '../../types';
 import { routeRelationships, type RouteOffset } from '../../lib/graph/edgeLanes';
 import { deleteSessionWithRecovery } from '../../lib/sessions/sessionDeletion';
@@ -79,7 +81,7 @@ import { focusNodeIds, latestTime, type CardColor, type CardSize } from '../../l
 // three.js is large; load it only when the 3D map is turned on.
 const Map3D = React.lazy(() => import('./Map3D'));
 
-const nodeTypes = { session: SessionNode, document: DocumentNode, container: ContainerNode, subagent: SubagentNode, hub: HubNode, queue: QueueNode, trigger: TriggerNode, database: DatabaseNode, function: FunctionNode, source: SourceNode, agent: ScheduledAgentNode, docFolder: DocFolderNode };
+const nodeTypes = { session: SessionNode, document: DocumentNode, container: ContainerNode, subagent: SubagentNode, hub: HubNode, queue: QueueNode, trigger: TriggerNode, database: DatabaseNode, function: FunctionNode, source: SourceNode, todoList: TodoListNode, agent: ScheduledAgentNode, docFolder: DocFolderNode };
 const edgeTypes = { context: ContextEdge, flow: FlowEdge, message: MessageEdge };
 
 type ConnectMode = ContextLink['link_type'] | 'messaging';
@@ -171,6 +173,12 @@ function sourcesToNodes(sources: SourceNodeData[], zIndex: number): Node[] {
   }));
 }
 
+function todoListsToNodes(todoLists: TodoListData[], zIndex: number): Node[] {
+  return todoLists.map((todoList) => ({
+    id: todoList.id, type: 'todoList', position: { x: todoList.position_x, y: todoList.position_y }, data: { todoList }, zIndex,
+  }));
+}
+
 function triggersToNodes(triggers: Trigger[], zIndex: number): Node[] {
   return triggers.map((trigger) => ({
     id: trigger.id, type: 'trigger', position: { x: trigger.position_x, y: trigger.position_y }, data: { trigger }, zIndex,
@@ -236,6 +244,21 @@ function sourcesToEdges(sources: SourceNodeData[], zIndex: number): Edge[] {
     markerEnd: arrowTo(SOURCE_COLOR),
     style: { stroke: SOURCE_COLOR, strokeWidth: 1.5, opacity: 0.8, strokeDasharray: '2 4' },
     data: { sourceLink: { sourceId: source.id, sessionId: link.session_id } },
+  })));
+}
+
+/** A TODO list points at each session that shares it. Deleting a line disconnects it. */
+function todoListsToEdges(todoLists: TodoListData[], zIndex: number): Edge[] {
+  return todoLists.flatMap((list) => list.links.map((link) => ({
+    id: `todoList:${list.id}:${link.session_id}`,
+    source: list.id,
+    target: link.session_id,
+    type: 'default',
+    zIndex,
+    ariaLabel: `${link.session_name} shares TODO list ${list.name}`,
+    markerEnd: arrowTo(TODO_LIST_COLOR),
+    style: { stroke: TODO_LIST_COLOR, strokeWidth: 1.5, opacity: 0.8, strokeDasharray: '2 4' },
+    data: { todoListLink: { listId: list.id, sessionId: link.session_id } },
   })));
 }
 
@@ -446,7 +469,7 @@ export default function Canvas() {
     flows, activeFlowId, showFlowPanel, setShowFlowPanel, subagents, messaging, openMessages,
     machines, openMachines, openHub, upsertHub, setTabs, setActiveTab,
     openQueue, upsertQueue, openTrigger, upsertTrigger, openDatabase, upsertDatabase, openFunction, upsertFunction, upsertDocFolder,
-    openSource, upsertSource, setMapCenterSpot,
+    openSource, upsertSource, openTodoList, upsertTodoList, setMapCenterSpot,
     scheduledAgents, setScheduledAgents, upsertScheduledAgent, openScheduledAgentPanel, newScheduledAgentInTab, scheduledVersion,
   } = useStore();
   const [teamDialogOpen, setTeamDialogOpen] = useState(false);
@@ -458,6 +481,7 @@ export default function Canvas() {
   const deletedDatabases = React.useRef(new Set<string>());
   const deletedFunctions = React.useRef(new Set<string>());
   const deletedSources = React.useRef(new Set<string>());
+  const deletedTodoLists = React.useRef(new Set<string>());
   const [sourceMenuAt, setSourceMenuAt] = useState<{ left: number; top: number } | null>(null);
   const [sourceDraft, setSourceDraft] = useState<{ kind: SourceKind; url: string } | null>(null);
   const sourceMenuOpen = sourceMenuAt !== null;
@@ -618,6 +642,10 @@ export default function Canvas() {
     () => (messaging?.sources ?? []).filter((source) => source.tab_id === activeTabId),
     [messaging?.sources, activeTabId]
   );
+  const todoLists = React.useMemo(
+    () => (messaging?.todoLists ?? []).filter((list) => list.tab_id === activeTabId),
+    [messaging?.todoLists, activeTabId]
+  );
   const spaceAgents = React.useMemo(
     () => spaceAgentCards(scheduledAgents.filter((agent) => activeTabId && agent.tabId === activeTabId)),
     [scheduledAgents, activeTabId]
@@ -625,10 +653,6 @@ export default function Canvas() {
   const visibleChannels = React.useMemo(
     () => channelsForTab(messaging, activeTabId, new Set([...sessions.map((s) => s.id), ...agentIdentityIds])),
     [messaging, activeTabId, sessions, agentIdentityIds]
-  );
-  const userUnread = React.useMemo(
-    () => unreadForUser(messaging, new Set(sessions.map((s) => s.id))),
-    [messaging, sessions]
   );
   const activeFlow = React.useMemo(
     () => showFlowPanel
@@ -682,6 +706,7 @@ export default function Canvas() {
     ...databasesToNodes(databases, containers.length + 2),
     ...functionsToNodes(functions, containers.length + 2),
     ...sourcesToNodes(sources, containers.length + 2),
+    ...todoListsToNodes(todoLists, containers.length + 2),
     ...agentsToNodes(spaceAgents, containers.length + 2),
     ...docFoldersToNodes(docFolders, documentsById, containers.length + 2),
   ]);
@@ -707,13 +732,13 @@ export default function Canvas() {
   const is3D = mapMode === '3d';
   const scene = React.useMemo(
     () => buildMapScene({
-      sessions: tabSessions, containers, links: tabLinks, channels: visibleChannels, hubs, queues, triggers, databases, functions, sources, flow: activeFlow,
+      sessions: tabSessions, containers, links: tabLinks, channels: visibleChannels, hubs, queues, triggers, databases, functions, sources, todoLists, flow: activeFlow,
       agents: spaceAgents.map((card) => ({
         id: card.id, name: card.agent.name, position_x: card.position_x, position_y: card.position_y,
         enabled: card.agent.enabled, running: card.agent.running, detail: `Scheduled · ${agentNextText(card.agent)}`, created_at: card.agent.createdAt,
       })),
     }),
-    [tabSessions, containers, tabLinks, visibleChannels, hubs, queues, triggers, databases, functions, sources, spaceAgents, activeFlow]
+    [tabSessions, containers, tabLinks, visibleChannels, hubs, queues, triggers, databases, functions, sources, todoLists, spaceAgents, activeFlow]
   );
   // One patrol for both views, so what the ship found stays when you switch 2D/3D.
   const patrol = usePatrol(scene.nodes, activeTabId ?? '');
@@ -740,10 +765,11 @@ export default function Canvas() {
     else if (node.kind === 'database') openDatabase(node.id);
     else if (node.kind === 'function') openFunction(node.id);
     else if (node.kind === 'source') openSource(node.id);
+    else if (node.kind === 'todoList') openTodoList(node.id);
     else if (node.kind === 'agent') openScheduledAgentPanel(spaceAgents.find((card) => card.id === node.id)?.agent.id ?? node.id);
     else if (node.kind === 'document') setDocumentEditor(node.id);
     else setActiveSession(node.id);
-  }, [openHub, openQueue, openTrigger, openDatabase, openFunction, openSource, openScheduledAgentPanel, setDocumentEditor, setActiveSession, spaceAgents]);
+  }, [openHub, openQueue, openTrigger, openDatabase, openFunction, openSource, openTodoList, openScheduledAgentPanel, setDocumentEditor, setActiveSession, spaceAgents]);
   const [showSubagents, setShowSubagents] = useState(false);
   const [selectedSubagentId, setSelectedSubagentId] = useState<string | null>(null);
   const [sessionSizes, setSessionSizes] = useState<ReadonlyMap<string, { width: number; height: number }>>(new Map());
@@ -771,7 +797,7 @@ export default function Canvas() {
     : node.type === 'docFolder' && node.id === dropFolderId ? { ...node, data: { ...node.data, dropActive: true } } : node),
   [nodes, showSubagents, dropFolderId]);
   const canvasNodes: Node[] = React.useMemo(() => {
-    const visibleIds = new Set([...sessions, ...containers, ...hubs, ...queues, ...triggers, ...databases, ...functions, ...sources, ...spaceAgents, ...docFolders].map((node) => node.id));
+    const visibleIds = new Set([...sessions, ...containers, ...hubs, ...queues, ...triggers, ...databases, ...functions, ...sources, ...todoLists, ...spaceAgents, ...docFolders].map((node) => node.id));
     const shownNodes = baseCanvasNodes.filter((node) => visibleIds.has(node.id) && !hidden.has(node.id));
     const baseNodes = focusIds
       ? shownNodes.map((node) => focusIds.has(node.id) ? node : { ...node, className: 'map-focus-dim' })
@@ -792,7 +818,7 @@ export default function Canvas() {
         zIndex: containers.length + 3,
       })) : []),
     ];
-  }, [baseCanvasNodes, sessions, containers, hubs, queues, triggers, databases, functions, sources, spaceAgents, docFolders, showSubagents, activityGraph, selectedSubagentId, selectedSubagent, activityFocus, hidden, replaying, focusIds]);
+  }, [baseCanvasNodes, sessions, containers, hubs, queues, triggers, databases, functions, sources, todoLists, spaceAgents, docFolders, showSubagents, activityGraph, selectedSubagentId, selectedSubagent, activityFocus, hidden, replaying, focusIds]);
   const canvasEdges: Edge[] = React.useMemo(() => {
     const nodeIds = new Set(canvasNodes.map((node) => node.id));
     return [
@@ -817,7 +843,7 @@ export default function Canvas() {
     ].filter((edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target));
   }, [edges, showSubagents, activityGraph, containers.length, canvasNodes, activityFocus, selectedSubagent, hidden, replaying, focusNodeId]);
   const handleNodesChange = useCallback<OnNodesChange>((changes) => {
-    const baseIds = new Set([...sessions, ...containers, ...hubs, ...queues, ...triggers, ...databases, ...functions, ...sources, ...spaceAgents, ...docFolders].map((node) => node.id));
+    const baseIds = new Set([...sessions, ...containers, ...hubs, ...queues, ...triggers, ...databases, ...functions, ...sources, ...todoLists, ...spaceAgents, ...docFolders].map((node) => node.id));
     const baseChanges = changes.filter((change) => 'id' in change && baseIds.has(change.id));
     if (baseChanges.length) onNodesChange(baseChanges);
     setSessionSizes((current) => {
@@ -832,7 +858,7 @@ export default function Canvas() {
       }
       return next ?? current;
     });
-  }, [sessions, containers, hubs, queues, triggers, databases, functions, sources, spaceAgents, docFolders, onNodesChange]);
+  }, [sessions, containers, hubs, queues, triggers, databases, functions, sources, todoLists, spaceAgents, docFolders, onNodesChange]);
 
   // Sync store → nodes/edges. Selection is carried over so that a routine
   // status or sub-agent broadcast does not deselect a container mid-resize.
@@ -848,6 +874,7 @@ export default function Canvas() {
         ...databasesToNodes(databases, containers.length + 2),
         ...functionsToNodes(functions, containers.length + 2),
         ...sourcesToNodes(sources, containers.length + 2),
+        ...todoListsToNodes(todoLists, containers.length + 2),
         ...agentsToNodes(spaceAgents, containers.length + 2),
         ...docFoldersToNodes(docFolders, documentsById, containers.length + 2),
       ].map((node) => {
@@ -855,7 +882,7 @@ export default function Canvas() {
         return old ? { ...node, selected: old.selected } : node;
       });
     });
-  }, [sessions, containers, hubs, queues, triggers, databases, functions, sources, spaceAgents, docFolders, documentsById, setNodes]);
+  }, [sessions, containers, hubs, queues, triggers, databases, functions, sources, todoLists, spaceAgents, docFolders, documentsById, setNodes]);
 
   React.useEffect(() => {
     setEdges((current) => {
@@ -871,12 +898,13 @@ export default function Canvas() {
         ...databasesToEdges(databases, containers.length + 1),
         ...functionsToEdges(functions, containers.length + 1),
         ...sourcesToEdges(sources, containers.length + 1),
+        ...todoListsToEdges(todoLists, containers.length + 1),
       ].map((edge) => {
         const old = previous.get(edge.id);
         return old ? { ...edge, selected: old.selected } : edge;
       });
     });
-  }, [visibleLinks, folderLinks, visibleChannels, hubs, queues, triggers, databases, functions, sources, messaging, openMessages, containers, activeFlow, relationshipRoutes, setEdges]);
+  }, [visibleLinks, folderLinks, visibleChannels, hubs, queues, triggers, databases, functions, sources, todoLists, messaging, openMessages, containers, activeFlow, relationshipRoutes, setEdges]);
 
   // Centre on the session the panel asked for. Keyed on the request counter so
   // that selecting the same session twice still recentres.
@@ -994,6 +1022,12 @@ export default function Canvas() {
             .catch((error) => console.error('[canvas] Could not move source:', error));
           continue;
         }
+        if (movedNode.type === 'todoList') {
+          updateTodoList(movedNode.id, { posX: movedNode.position.x, posY: movedNode.position.y })
+            .then(upsertTodoList)
+            .catch((error) => console.error('[canvas] Could not move TODO list:', error));
+          continue;
+        }
         if (movedNode.type === 'agent') {
           moveScheduledAgentNode(cardAgentId(movedNode), movedNode.position.x, movedNode.position.y)
             .then(upsertScheduledAgent)
@@ -1048,7 +1082,7 @@ export default function Canvas() {
         }
       }
     },
-    [sessions, containers, folderUnder, upsertDocFolder, upsertHub, upsertQueue, upsertTrigger, upsertDatabase, upsertFunction, upsertSource, upsertScheduledAgent]
+    [sessions, containers, folderUnder, upsertDocFolder, upsertHub, upsertQueue, upsertTrigger, upsertDatabase, upsertFunction, upsertSource, upsertTodoList, upsertScheduledAgent]
   );
 
   const createGroupChat = useCallback(async () => {
@@ -1082,10 +1116,10 @@ export default function Canvas() {
     let posY = Math.round((centre.y - size.height / 2) / 20) * 20;
     if (!avoid) return { posX, posY };
     // Step down past cards already sitting there, so new ones do not stack.
-    const taken = [...sessions, ...hubs, ...queues, ...triggers, ...databases, ...functions, ...sources, ...spaceAgents, ...docFolders];
+    const taken = [...sessions, ...hubs, ...queues, ...triggers, ...databases, ...functions, ...sources, ...todoLists, ...spaceAgents, ...docFolders];
     while (taken.some((node) => Math.abs(node.position_x - posX) < 120 && Math.abs(node.position_y - posY) < 80)) posY += 140;
     return { posX, posY };
-  }, [screenToFlowPosition, sessions, hubs, queues, triggers, databases, functions, sources, spaceAgents, docFolders]);
+  }, [screenToFlowPosition, sessions, hubs, queues, triggers, databases, functions, sources, todoLists, spaceAgents, docFolders]);
 
   // The toolbar's New Session and Container buttons live outside the map, so
   // they ask for the middle of the current view through the store.
@@ -1143,6 +1177,17 @@ export default function Canvas() {
       setGraphError(error instanceof Error ? error.message : 'Could not create the queue.');
     }
   }, [newNodeSpot, queues.length, activeTabId, upsertQueue, openQueue]);
+
+  const createTodoListNode = useCallback(async () => {
+    setGraphError(null);
+    try {
+      const list = await createTodoList({ name: `TODO ${todoLists.length + 1}`, tabId: activeTabId, ...newNodeSpot() });
+      upsertTodoList(list);
+      openTodoList(list.id);
+    } catch (error) {
+      setGraphError(error instanceof Error ? error.message : 'Could not create the TODO list.');
+    }
+  }, [newNodeSpot, todoLists.length, activeTabId, upsertTodoList, openTodoList]);
 
   /** A SQLite database, or (with a remote) a node that uses a database server from Machines. */
   const createDatabaseNode = useCallback(async (remote?: { id: string; name: string }) => {
@@ -1284,6 +1329,20 @@ export default function Canvas() {
           }
           return;
         }
+        const todoListEnd = todoLists.find((list) => list.id === connection.source || list.id === connection.target);
+        if (todoListEnd) {
+          const other = todoListEnd.id === connection.source ? connection.target : connection.source;
+          if (!sessions.some((session) => session.id === other && session.kind !== 'document')) {
+            setGraphError('Connect a TODO list to a session: the session can then work on it.');
+            return;
+          }
+          try {
+            upsertTodoList(await setTodoListLink(todoListEnd.id, other));
+          } catch (error) {
+            setGraphError(error instanceof Error ? error.message : 'Could not connect the TODO list.');
+          }
+          return;
+        }
         const hubEnd = hubs.find((hub) => hub.id === connection.source || hub.id === connection.target);
         if (hubEnd) {
           const other = hubEnd.id === connection.source ? connection.target : connection.source;
@@ -1327,7 +1386,7 @@ export default function Canvas() {
         }
       }
     },
-    [linkType, customDefinition, addContextLink, sessions, agentIdentityIds, spaceAgents, hubs, upsertHub, queues, triggers, upsertQueue, upsertTrigger, databases, upsertDatabase, functions, upsertFunction, sources, upsertSource]
+    [linkType, customDefinition, addContextLink, sessions, agentIdentityIds, spaceAgents, hubs, upsertHub, queues, triggers, upsertQueue, upsertTrigger, databases, upsertDatabase, functions, upsertFunction, sources, upsertSource, todoLists, upsertTodoList]
   );
 
   const onNodeClick = useCallback((_: any, node: Node) => {
@@ -1340,14 +1399,15 @@ export default function Canvas() {
     if (node.type === 'database') { openDatabase(node.id); return; }
     if (node.type === 'function') { openFunction(node.id); return; }
     if (node.type === 'source') { openSource(node.id); return; }
+    if (node.type === 'todoList') { openTodoList(node.id); return; }
     if (node.type === 'agent') { openScheduledAgentPanel(cardAgentId(node)); return; }
     if (node.type === 'document') { setDocumentEditor(node.id); return; }
     setActiveSession(node.id);
-  }, [setActiveSession, setDocumentEditor, openHub, openQueue, openTrigger, openDatabase, openFunction, openSource, openScheduledAgentPanel]);
+  }, [setActiveSession, setDocumentEditor, openHub, openQueue, openTrigger, openDatabase, openFunction, openSource, openTodoList, openScheduledAgentPanel]);
 
   const onNodeContextMenu = useCallback((event: React.MouseEvent, node: Node) => {
     event.preventDefault();
-    if (replaying || !['session', 'document', 'hub', 'queue', 'trigger', 'database', 'function', 'source'].includes(node.type ?? '')) return;
+    if (replaying || !['session', 'document', 'hub', 'queue', 'trigger', 'database', 'function', 'source', 'todoList'].includes(node.type ?? '')) return;
     const box = canvasRef.current?.getBoundingClientRect();
     setNodeMenu({ id: node.id, x: event.clientX - (box?.left ?? 0), y: event.clientY - (box?.top ?? 0) });
   }, [replaying]);
@@ -1385,11 +1445,16 @@ export default function Canvas() {
       return { ...nodeMenu, kind: 'source', name: source.name, cardSize: source.card_size ?? null, cardColor: source.card_color ?? null,
         lastActive: latestTime(source.updated_at) };
     }
+    const todoList = todoLists.find((item) => item.id === nodeMenu.id);
+    if (todoList) {
+      return { ...nodeMenu, kind: 'todoList', name: todoList.name, cardSize: todoList.card_size ?? null, cardColor: todoList.card_color ?? null,
+        lastActive: latestTime(todoList.updated_at, ...todoList.items.map((item) => item.updated_at)) };
+    }
     const session = sessions.find((item) => item.id === nodeMenu.id);
     if (!session) return null;
     return { ...nodeMenu, kind: session.kind === 'document' ? 'document' : 'session', name: session.name,
       cardSize: session.card_size ?? null, cardColor: session.card_color ?? null, lastActive: latestTime(session.updated_at) };
-  }, [nodeMenu, hubs, queues, triggers, databases, functions, sources, sessions]);
+  }, [nodeMenu, hubs, queues, triggers, databases, functions, sources, todoLists, sessions]);
 
   const closeNodeMenu = useCallback(() => setNodeMenu(null), []);
 
@@ -1483,10 +1548,14 @@ export default function Canvas() {
       upsertSource(await updateSource(nodeMenuTarget.id, patch));
       return;
     }
+    if (nodeMenuTarget.kind === 'todoList') {
+      upsertTodoList(await updateTodoList(nodeMenuTarget.id, patch));
+      return;
+    }
     const result = await updateSession(nodeMenuTarget.id, patch);
     if (!result?.id) throw new Error(result?.error ?? 'Could not save the change.');
     useStore.getState().updateSession(result);
-  }, [nodeMenuTarget, upsertHub, upsertQueue, upsertTrigger, upsertDatabase, upsertFunction, upsertSource]);
+  }, [nodeMenuTarget, upsertHub, upsertQueue, upsertTrigger, upsertDatabase, upsertFunction, upsertSource, upsertTodoList]);
 
   const toggleFocus = useCallback(() => {
     if (!nodeMenu) return;
@@ -1514,15 +1583,15 @@ export default function Canvas() {
     return () => window.removeEventListener('keydown', key);
   }, [focusNodeId]);
   React.useEffect(() => {
-    if (focusNodeId && (is3D || ![...sessions, ...hubs, ...queues, ...triggers, ...databases, ...functions, ...sources, ...spaceAgents].some((node) => node.id === focusNodeId))) setFocusNodeId(null);
-  }, [focusNodeId, is3D, sessions, hubs, queues, triggers, databases, functions, sources, spaceAgents]);
+    if (focusNodeId && (is3D || ![...sessions, ...hubs, ...queues, ...triggers, ...databases, ...functions, ...sources, ...todoLists, ...spaceAgents].some((node) => node.id === focusNodeId))) setFocusNodeId(null);
+  }, [focusNodeId, is3D, sessions, hubs, queues, triggers, databases, functions, sources, todoLists, spaceAgents]);
   React.useEffect(() => { setNodeMenu(null); setFocusNodeId(null); }, [activeTabId]);
   React.useEffect(() => { if (is3D || replaying) setNodeMenu(null); }, [is3D, replaying]);
 
   const focusName = focusNodeId
     ? (hubs.find((hub) => hub.id === focusNodeId)?.name ?? queues.find((queue) => queue.id === focusNodeId)?.name
       ?? triggers.find((trigger) => trigger.id === focusNodeId)?.name ?? databases.find((database) => database.id === focusNodeId)?.name
-      ?? functions.find((fn) => fn.id === focusNodeId)?.name ?? sources.find((source) => source.id === focusNodeId)?.name ?? sessions.find((session) => session.id === focusNodeId)?.name ?? '')
+      ?? functions.find((fn) => fn.id === focusNodeId)?.name ?? sources.find((source) => source.id === focusNodeId)?.name ?? todoLists.find((list) => list.id === focusNodeId)?.name ?? sessions.find((session) => session.id === focusNodeId)?.name ?? '')
     : '';
 
   // Keyboard/programmatic deletion must reach the server, otherwise the next
@@ -1573,6 +1642,15 @@ export default function Canvas() {
           if (deletedSources.current.has(sourceId)) return;
           removeSourceLink(sourceId, sessionId).catch((error) =>
             setGraphError(error instanceof Error ? error.message : 'Could not disconnect the source.'));
+        }, 0);
+        continue;
+      }
+      if (edge.data?.todoListLink) {
+        const { listId, sessionId } = edge.data.todoListLink as { listId: string; sessionId: string };
+        setTimeout(() => {
+          if (deletedTodoLists.current.has(listId)) return;
+          removeTodoListLink(listId, sessionId).catch((error) =>
+            setGraphError(error instanceof Error ? error.message : 'Could not disconnect the TODO list.'));
         }, 0);
         continue;
       }
@@ -1634,6 +1712,12 @@ export default function Canvas() {
         deletedSources.current.add(node.id);
         deleteSource(node.id).catch((error) =>
           setGraphError(error instanceof Error ? error.message : 'Could not delete the source.'));
+        continue;
+      }
+      if (node.type === 'todoList') {
+        deletedTodoLists.current.add(node.id);
+        deleteTodoList(node.id).catch((error) =>
+          setGraphError(error instanceof Error ? error.message : 'Could not delete the TODO list.'));
         continue;
       }
       if (node.type === 'trigger') {
@@ -1738,9 +1822,30 @@ export default function Canvas() {
           Messaging
         </button>
       </div>}
-      {/* New containers: right end of the same line */}
-      <div className="pointer-events-auto ml-auto shrink-0">
+      {/* Containers, machines and Agent Flow: right end of the same line */}
+      <div className="pointer-events-auto ml-auto flex shrink-0 items-start gap-2">
         <ContainerMenu buttonClassName={`${OVERLAY_BUTTON} border-canvas-border bg-canvas-surface/90 py-1.5 text-canvas-muted shadow-lg backdrop-blur-sm hover:text-canvas-text`} />
+        <button
+          type="button"
+          aria-label="Machines"
+          onClick={openMachines}
+          title="Your other computers, and databases sessions can use"
+          className={`${OVERLAY_BUTTON} border-canvas-border bg-canvas-surface/90 py-1.5 text-canvas-muted shadow-lg backdrop-blur-sm hover:text-canvas-text`}
+        >
+          <Server size={12} />
+          <span><span className="hidden md:inline">Machines</span>{machines.length ? ` (${machines.filter((machine) => machine.online).length}/${machines.length})` : ''}</span>
+        </button>
+        <button
+          type="button"
+          aria-label="Agent Flow"
+          aria-pressed={showFlowPanel}
+          onClick={() => setShowFlowPanel(!showFlowPanel)}
+          title="Build and run an agent workflow"
+          className={`${OVERLAY_BUTTON} py-1.5 shadow-lg ${showFlowPanel ? 'border-orange-400 bg-orange-500/15 text-orange-300' : 'border-canvas-border bg-canvas-surface/90 text-canvas-muted backdrop-blur-sm hover:border-orange-400 hover:text-canvas-text'}`}
+        >
+          <Workflow size={12} />
+          <span className="hidden md:inline">Agent Flow</span>
+        </button>
       </div>
       </div>
       {graphError && (
@@ -1750,27 +1855,6 @@ export default function Canvas() {
         </div>
       )}
       <div className={`${OVERLAY_ROW} items-center gap-2`}>
-        {!is3D && <button
-          type="button"
-          aria-label="Show sub-agents on graph"
-          aria-pressed={showSubagents}
-          onClick={() => setShowSubagents((shown) => !shown)}
-          title="Observed sub-agent activity. Solid connections show recorded spawning; amber dashed connections mean ancestry is unverified. Select a worker to trace its ancestry."
-          className={`${OVERLAY_BUTTON} ${showSubagents ? 'border-canvas-accent bg-canvas-surface text-canvas-accent' : 'border-canvas-border bg-canvas-surface text-canvas-muted'}`}
-        >
-          <GitBranch size={12} />
-          <span><span className="hidden md:inline">Sub-agents </span>({activityGraph.nodes.filter((node) => node.item.agent).length})</span>
-        </button>}
-        <button
-          type="button"
-          aria-label={`Messages${userUnread ? `, ${userUnread} new for you` : ''}`}
-          onClick={() => openMessages(null)}
-          title="Messages between sessions in this project"
-          className={`${OVERLAY_BUTTON} ${userUnread ? 'border-violet-400/60 bg-canvas-surface text-violet-300' : 'border-canvas-border bg-canvas-surface text-canvas-muted hover:text-canvas-text'}`}
-        >
-          <Mail size={12} />
-          <span><span className="hidden md:inline">Messages</span>{userUnread ? ` (${userUnread})` : ''}</span>
-        </button>
         <button
           type="button"
           aria-label="New group chat"
@@ -1820,6 +1904,16 @@ export default function Canvas() {
         >
           <ListOrdered size={12} />
           <span className="hidden md:inline">Queue</span>
+        </button>
+        <button
+          type="button"
+          aria-label="New TODO list"
+          onClick={() => void createTodoListNode()}
+          title="Add a TODO list that connected sessions share: they add items, take them and mark them done. Your own To-do list stays separate."
+          className={`${OVERLAY_BUTTON} border-canvas-border bg-canvas-surface text-canvas-muted hover:text-lime-300`}
+        >
+          <ListTodo size={12} />
+          <span className="hidden md:inline">TODO</span>
         </button>
         <div className="relative shrink-0">
           <button
@@ -1993,36 +2087,6 @@ export default function Canvas() {
             </div>
           )}
         </div>
-        <button
-          type="button"
-          aria-label="Machines"
-          onClick={openMachines}
-          title="Your other computers, and databases sessions can use"
-          className={`${OVERLAY_BUTTON} border-canvas-border bg-canvas-surface text-canvas-muted hover:text-canvas-text`}
-        >
-          <Server size={12} />
-          <span><span className="hidden md:inline">Machines</span>{machines.length ? ` (${machines.filter((machine) => machine.online).length}/${machines.length})` : ''}</span>
-        </button>
-        <button
-          type="button"
-          aria-label="Agent Flow"
-          aria-pressed={showFlowPanel}
-          onClick={() => setShowFlowPanel(!showFlowPanel)}
-          title="Build and run an agent workflow"
-          className={`${OVERLAY_BUTTON} ${showFlowPanel ? 'border-orange-400 bg-orange-500/15 text-orange-300' : 'border-canvas-border bg-canvas-surface text-canvas-muted hover:border-orange-400 hover:text-canvas-text'}`}
-        >
-          <Workflow size={12} />
-          <span className="hidden md:inline">Agent Flow</span>
-        </button>
-        {!is3D && (
-          <PatrolButton
-            patrol={patrol}
-            tally={patrolTally}
-            open={patrolOpen}
-            onClick={() => setPatrolOpen((on) => !on)}
-            className={`${OVERLAY_BUTTON} border-canvas-border bg-canvas-surface text-canvas-muted hover:text-canvas-text`}
-          />
-        )}
       </div>
       </div>
       {selectedSubagent && (
@@ -2093,9 +2157,9 @@ export default function Canvas() {
       >
         <StarSky />
         <MapSparks2D events={timeline.flightEvents} replayEvents={timeline.replayEvents} clock={timeline.clock} />
-        {patrol.enabled && <Patrol2D patrol={patrol} />}
+        {patrol.visible && <Patrol2D patrol={patrol} />}
         <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="rgb(var(--canvas-border) / 0.25)" />
-        {/* Left corner: zoom and Pan map, with 2D/3D standing beside them */}
+        {/* Left corner: zoom and Pan map, with 2D/3D and sub-agents beside them */}
         <Panel position="bottom-left" className="flex flex-row items-end gap-2">
           <Controls
             className="!static !m-0 !bg-canvas-surface !border-canvas-border !rounded-lg !shadow-lg [&>button]:!bg-canvas-surface [&>button]:!border-canvas-border [&>button]:!text-canvas-muted [&>button:hover]:!bg-canvas-border [&>button[aria-pressed=true]]:!bg-canvas-accent/25 [&>button[aria-pressed=true]]:!text-canvas-accent"
@@ -2110,6 +2174,17 @@ export default function Canvas() {
             </ControlButton>
           </Controls>
           {mapViewToggle}
+          <button
+            type="button"
+            aria-label="Show sub-agents on graph"
+            aria-pressed={showSubagents}
+            onClick={() => setShowSubagents((shown) => !shown)}
+            title="Observed sub-agent activity. Solid connections show recorded spawning; amber dashed connections mean ancestry is unverified. Select a worker to trace its ancestry."
+            className={`${OVERLAY_BUTTON} shadow-lg ${showSubagents ? 'border-canvas-accent bg-canvas-surface text-canvas-accent' : 'border-canvas-border bg-canvas-surface text-canvas-muted hover:text-canvas-text'}`}
+          >
+            <GitBranch size={12} />
+            <span><span className="hidden lg:inline">Sub-agents </span>({activityGraph.nodes.filter((node) => node.item.agent).length})</span>
+          </button>
         </Panel>
         <MiniMap
           pannable
@@ -2117,7 +2192,7 @@ export default function Canvas() {
           onClick={handleMiniMapClick}
           onNodeClick={handleMiniMapNodeClick}
           ariaLabel="Canvas minimap — click or drag to navigate"
-          nodeColor={(node) => (node.type === 'container' ? 'transparent' : node.type === 'hub' ? HUB_COLOR : node.type === 'queue' ? QUEUE_COLOR : node.type === 'database' ? ((node.data as { database?: { kind?: string } })?.database?.kind === 'remote' ? REMOTE_DATABASE_COLOR : DATABASE_COLOR) : node.type === 'function' ? FUNCTION_COLOR : node.type === 'source' ? SOURCE_COLOR : node.type === 'agent' ? SCHEDULED_AGENT_COLOR : node.type === 'trigger' ? TRIGGER_COLOR : node.type === 'docFolder' ? DOC_FOLDER_COLOR : node.type === 'subagent' ? '#94a3b8' : (node.data as { session?: { machine_id?: string | null } })?.session?.machine_id ? '#0ea5e9' : '#6366f1')}
+          nodeColor={(node) => (node.type === 'container' ? 'transparent' : node.type === 'hub' ? HUB_COLOR : node.type === 'queue' ? QUEUE_COLOR : node.type === 'database' ? ((node.data as { database?: { kind?: string } })?.database?.kind === 'remote' ? REMOTE_DATABASE_COLOR : DATABASE_COLOR) : node.type === 'function' ? FUNCTION_COLOR : node.type === 'source' ? SOURCE_COLOR : node.type === 'todoList' ? TODO_LIST_COLOR : node.type === 'agent' ? SCHEDULED_AGENT_COLOR : node.type === 'trigger' ? TRIGGER_COLOR : node.type === 'docFolder' ? DOC_FOLDER_COLOR : node.type === 'subagent' ? '#94a3b8' : (node.data as { session?: { machine_id?: string | null } })?.session?.machine_id ? '#0ea5e9' : '#6366f1')}
           nodeStrokeColor={(node) =>
             node.type === 'container'
               ? ((node.data?.container as Container | undefined)?.color ?? '#6366f1')
@@ -2128,24 +2203,6 @@ export default function Canvas() {
           className="!bg-canvas-surface !border-canvas-border !rounded-lg cursor-pointer max-md:!hidden"
         />
       </ReactFlow>}
-      {patrolOpen && !is3D && (
-        <div className="pointer-events-none absolute right-3 top-[92px] z-20 flex">
-          <PatrolPanel
-            patrol={patrol}
-            names={patrolNames}
-            onOpen={(id) => {
-              const node = scene.nodes.find((item) => item.id === id);
-              if (node) open3DNode(node);
-              const card = getInternalNode(id);
-              if (card && !card.hidden) {
-                const { x, y } = card.internals.positionAbsolute;
-                setCenter(x + (card.measured.width ?? 0) / 2, y + (card.measured.height ?? 0) / 2, { zoom: Math.max(getZoom(), 0.7), duration: 400 });
-              }
-            }}
-            onClose={() => setPatrolOpen(false)}
-          />
-        </div>
-      )}
       {nodeMenuTarget && !is3D && (
         <NodeContextMenu
           target={nodeMenuTarget}
@@ -2184,7 +2241,30 @@ export default function Canvas() {
       {activeTabId && (
         <div data-captain-corner="" className={`pointer-events-none absolute left-3 z-30 flex flex-col items-start gap-2 ${is3D ? 'bottom-[196px]' : 'bottom-[176px]'}`}>
           <SpaceLogButton />
-          <CaptainCard tabId={activeTabId} captain={captain} />
+          <div className="flex items-end gap-2">
+            <CaptainCard tabId={activeTabId} captain={captain} />
+            <div className="relative">
+              <PatrolButton patrol={patrol} tally={patrolTally} open={patrolOpen} onClick={() => setPatrolOpen((on) => !on)} />
+              {patrolOpen && (
+                <div className="absolute bottom-0 left-full z-40 ml-2 max-sm:fixed max-sm:bottom-20 max-sm:left-3 max-sm:ml-0">
+                  <PatrolPanel
+                    patrol={patrol}
+                    names={patrolNames}
+                    onOpen={(id) => {
+                      const node = scene.nodes.find((item) => item.id === id);
+                      if (node) open3DNode(node);
+                      const card = is3D ? undefined : getInternalNode(id);
+                      if (card && !card.hidden) {
+                        const { x, y } = card.internals.positionAbsolute;
+                        setCenter(x + (card.measured.width ?? 0) / 2, y + (card.measured.height ?? 0) / 2, { zoom: Math.max(getZoom(), 0.7), duration: 400 });
+                      }
+                    }}
+                    onClose={() => setPatrolOpen(false)}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
       {teamDialogOpen && (

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   PanelLeftClose, PanelLeftOpen, Search, X, Filter, Layers, Merge, GitBranch,
-  Globe, ChevronLeft, ChevronRight,
+  Globe, ChevronLeft, ChevronRight, Mail,
 } from 'lucide-react';
 import { useStore, type SessionGrouping } from '../../lib/state/store';
 import {
@@ -9,7 +9,9 @@ import {
 } from '../../lib/sessions/sessionView';
 import { readUiPreference, writeUiPreference } from '../../lib/state/uiPersistence';
 import { folderPath } from '../../lib/graph/spaceTree';
+import { unreadForUser } from '../../lib/sessions/messagingView';
 import IconButton from '../common/IconButton';
+import MessagesPanel from './MessagesPanel';
 import { matchesMedia, PHONE_QUERY } from '../../lib/state/responsive';
 import { isSessionContainer } from '../../types';
 
@@ -41,7 +43,7 @@ const GROUPINGS: { value: SessionGrouping; label: string }[] = [
 export default function SessionsPanel() {
   const {
     sessions: allSessions, containers, agents, contextLinks, subagents,
-    sessionsPanelOpen, setSessionsPanelOpen,
+    sessionsPanelOpen, setSessionsPanelOpen, sessionsPanelTab, setSessionsPanelTab, messaging,
     filters, setFilters, resetFilters,
     grouping, setGrouping,
     activeSessionId, focusSession, setShowAgentPanel, activeTabId, setActiveTab, machines,
@@ -89,6 +91,13 @@ export default function SessionsPanel() {
   const running = sessions.filter((s) => s.status === 'running').length;
   const waiting = sessions.filter((s) => s.status === 'waiting').length;
 
+  const unread = useMemo(
+    () => unreadForUser(messaging, new Set(allSessions.filter((s) => s.tab_id === activeTabId && s.kind !== 'document').map((s) => s.id))),
+    [messaging, allSessions, activeTabId]
+  );
+  const messagesLabel = `Messages${unread ? `, ${unread} new for you` : ''}`;
+  const showMessages = sessionsPanelTab === 'messages';
+
   const filtersActive =
     !!filters.search || filters.statuses.length > 0 || filters.containerId !== null ||
     filters.agentId !== null || filters.liveOnly;
@@ -97,12 +106,24 @@ export default function SessionsPanel() {
     return (
       <div data-screenshot-target="sessions-rail" className="w-11 shrink-0 border-r border-canvas-border bg-canvas-surface flex flex-col items-center py-3 gap-3">
         <IconButton
-          onClick={() => setSessionsPanelOpen(true)}
+          onClick={() => { setSessionsPanelTab('sessions'); setSessionsPanelOpen(true); }}
           className="p-1.5 rounded-md text-canvas-muted hover:text-canvas-text hover:bg-canvas-border"
           tooltip="Expand the sessions panel"
         >
           <PanelLeftOpen size={16} />
         </IconButton>
+        <button
+          type="button"
+          aria-label={messagesLabel}
+          title="Messages between sessions in this project"
+          onClick={() => { setSessionsPanelTab('messages'); setSessionsPanelOpen(true); }}
+          className={`relative rounded-md p-1.5 hover:bg-canvas-border ${unread ? 'text-violet-300' : 'text-canvas-muted hover:text-canvas-text'}`}
+        >
+          <Mail size={16} />
+          {unread > 0 && (
+            <span className="absolute -right-0.5 -top-0.5 min-w-3.5 rounded-full bg-violet-400 px-0.5 text-center text-[8px] font-bold leading-[14px] text-slate-950">{unread}</span>
+          )}
+        </button>
         <div className="flex flex-col items-center gap-1.5 text-[10px]">
           <span className="text-canvas-muted">{sessions.length}</span>
           {running > 0 && (
@@ -122,6 +143,8 @@ export default function SessionsPanel() {
     );
   }
 
+  const tabClass = (on: boolean) => `flex items-center gap-1 border-b-2 px-1 py-0.5 text-sm font-semibold ${on
+    ? 'border-canvas-accent text-canvas-text' : 'border-transparent text-canvas-muted hover:text-canvas-text'}`;
   const select = 'w-full px-2 py-1 text-[11px] rounded-md bg-canvas-bg border border-canvas-border text-canvas-text focus:outline-none focus:border-canvas-accent';
 
   return (
@@ -130,27 +153,33 @@ export default function SessionsPanel() {
     <div className="absolute inset-0 z-20 bg-black/40 md:hidden" aria-hidden="true" onClick={() => setSessionsPanelOpen(false)} />
     <div data-screenshot-target="sessions-panel" className="w-72 shrink-0 border-r border-canvas-border bg-canvas-surface flex flex-col max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-30 max-md:w-[min(20rem,88vw)] max-md:shadow-2xl">
       <div className="flex items-center gap-2 px-3 py-2 border-b border-canvas-border">
-        <h2 className="text-sm font-semibold text-canvas-text">Sessions</h2>
-        <span className="text-[10px] text-canvas-muted">
-          {visible.length === sessions.length
-            ? `${sessions.length}`
-            : `${visible.length} of ${sessions.length}`}
-        </span>
+        <div role="tablist" aria-label="Left panel" className="flex items-center gap-1">
+          <button type="button" role="tab" aria-selected={!showMessages} onClick={() => setSessionsPanelTab('sessions')} className={tabClass(!showMessages)}>
+            Sessions
+            <span className="text-[10px] font-normal text-canvas-muted">
+              {visible.length === sessions.length ? `${sessions.length}` : `${visible.length}/${sessions.length}`}
+            </span>
+          </button>
+          <button type="button" role="tab" aria-selected={showMessages} aria-label={messagesLabel} onClick={() => setSessionsPanelTab('messages')} className={tabClass(showMessages)}>
+            Messages
+            {unread > 0 && <span className="rounded-full bg-violet-400 px-1 text-[9px] font-bold text-slate-950">{unread}</span>}
+          </button>
+        </div>
         <div className="flex-1" />
-        <button
+        {!showMessages && <button
           type="button"
           onClick={() => setUniverse(!universe)}
           aria-pressed={universe}
+          aria-label="Universe"
           data-testid="sessions-universe"
           title={universe ? 'Showing sessions from every space. Click to show this space only.' : 'Show sessions from every space and galaxy'}
-          className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] border transition-colors
+          className={`flex items-center rounded-md border p-1 transition-colors
             ${universe
               ? 'border-canvas-accent bg-canvas-accent/10 text-canvas-text'
               : 'border-canvas-border text-canvas-muted hover:text-canvas-text'}`}
         >
-          <Globe size={10} />
-          Universe
-        </button>
+          <Globe size={12} />
+        </button>}
         <IconButton
           onClick={() => setSessionsPanelOpen(false)}
           className="p-1 rounded text-canvas-muted hover:text-canvas-text hover:bg-canvas-border"
@@ -160,6 +189,7 @@ export default function SessionsPanel() {
         </IconButton>
       </div>
 
+      {showMessages ? <MessagesPanel /> : <>
       {/* Search */}
       <div className="px-3 pt-2">
         <div className="relative">
@@ -406,6 +436,7 @@ export default function SessionsPanel() {
           </IconButton>
         </div>
       )}
+      </>}
     </div>
     </>
   );

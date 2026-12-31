@@ -3,11 +3,12 @@ import { v4 as uuid } from 'uuid';
 import { getDb } from '../db/db';
 import { cleanTypedText } from '../nodes/sessions/terminal-status';
 import { notifyDesktop, type DesktopNotifier } from './scheduled-agents';
-import type { PermissionMode, SessionWithAgents } from '../nodes/sessions/sessions';
+import type { PermissionMode } from '../nodes/sessions/sessions';
 
 /**
  * The user's to-do list. A to-do can just remind the user, or when its time
  * comes start a new session with a prompt, or follow up in an existing session.
+ * It belongs to the user: sessions share TODO nodes instead (nodes/todo-lists.ts).
  */
 
 export type TodoAction = 'remind' | 'prompt' | 'follow_up';
@@ -18,8 +19,6 @@ const PERMISSION_MODES: readonly PermissionMode[] = ['ask', 'assisted', 'workspa
 const MAX_TITLE = 300;
 const MAX_NOTES = 4_000;
 export const MAX_TODO_PROMPT = 16_000;
-/** Open to-dos one session may add, so a looping agent cannot flood the list. */
-export const MAX_AGENT_TODOS = 20;
 const TICK_MS = 30_000;
 
 export interface TodoRow {
@@ -402,59 +401,5 @@ export function todosRouter(): Router {
   router.patch('/:id', handler((req, res) => res.json(publicTodo(updateTodo(String(req.params.id), req.body)))));
   router.delete('/:id', handler((req, res) => { deleteTodo(String(req.params.id)); res.status(204).end(); }));
   router.post('/:id/run', handler(async (req, res) => res.json(publicTodo(await fireTodo(String(req.params.id))))));
-  return router;
-}
-
-/**
- * Lets a session put something on the user's to-do list, for example
- * "follow up on this tomorrow". A session can only remind the user or follow
- * up in itself.
- */
-export function agentTodosRouter(authenticate: (req: any, res: any) => SessionWithAgents | null): Router {
-  const router = Router();
-  router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
-  const own = (sessionId: string) => (getDb().prepare(`
-    SELECT * FROM todo_items WHERE created_by_session_id = ? ORDER BY status = 'done', due_at IS NULL, due_at, created_at
-  `).all(sessionId) as TodoRow[]);
-  router.get('/', handler((req, res) => {
-    const session = authenticate(req, res);
-    if (!session) return;
-    res.json({ todos: own(session.id).map(publicTodo) });
-  }));
-  router.post('/', handler((req, res) => {
-    const session = authenticate(req, res);
-    if (!session) return;
-    if (session.kind === 'document') throw new TodoError('Documents cannot add to-dos.', 403);
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const action = body.action ?? (body.prompt ? 'follow_up' : 'remind');
-    // A new session started by a session could start more (and would run here even
-    // for a session on another computer), so only the user makes those.
-    if (action === 'prompt') throw new TodoError('Only the user can add a to-do that starts a new session. Add a follow-up in yourself, or ask the user.', 403);
-    const input = validateTodoInput({
-      title: body.title,
-      notes: body.notes,
-      prompt: body.prompt,
-      dueAt: body.dueAt,
-      action,
-      sessionId: action === 'follow_up' ? session.id : null,
-      tabId: null,
-      permissionMode: null,
-      machineId: null,
-    });
-    const open = (getDb().prepare(`SELECT COUNT(*) AS c FROM todo_items WHERE created_by_session_id = ? AND status != 'done'`)
-      .get(session.id) as { c: number }).c;
-    if (open >= MAX_AGENT_TODOS) {
-      throw new TodoError(`You already have ${open} open to-dos on the user's list. Ask the user to tidy them first.`, 429);
-    }
-    res.status(201).json(publicTodo(createTodo(input, session.id)));
-  }));
-  router.delete('/:id', handler((req, res) => {
-    const session = authenticate(req, res);
-    if (!session) return;
-    const row = getTodo(String(req.params.id));
-    if (!row || row.created_by_session_id !== session.id) throw new TodoError('To-do not found.', 404);
-    deleteTodo(row.id);
-    res.status(204).end();
-  }));
   return router;
 }

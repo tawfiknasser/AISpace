@@ -15,7 +15,7 @@ export interface ExportChoices {
 export interface SpaceFileSummary {
   name: string;
   exported_at: string | null;
-  counts: Record<'sessions' | 'documents' | 'containers' | 'links' | 'flows' | 'hubs' | 'queues' | 'triggers' | 'databases' | 'functions' | 'scheduled_agents' | 'injectors', number> & { sources?: number };
+  counts: Record<'sessions' | 'documents' | 'containers' | 'links' | 'flows' | 'hubs' | 'queues' | 'triggers' | 'databases' | 'functions' | 'scheduled_agents' | 'injectors', number> & { sources?: number; todo_lists?: number };
   data: { documents: number; functions: number; databases: number; queue_items: number; brief: boolean };
   notes: string[];
 }
@@ -95,6 +95,7 @@ export function summaryLines(summary: SpaceFileSummary): string[] {
     [c.databases, 'database', 'databases'],
     [c.functions, 'function', 'functions'],
     [c.sources ?? 0, 'source', 'sources'],
+    [c.todo_lists ?? 0, 'TODO list', 'TODO lists'],
     [c.scheduled_agents, 'scheduled agent', 'scheduled agents'],
     [c.injectors ?? 0, 'injector', 'injectors'],
   ];

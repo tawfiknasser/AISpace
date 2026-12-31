@@ -747,6 +747,7 @@ export function closeTab(
         db.prepare('UPDATE session_messages SET tab_id = ? WHERE tab_id = ?').run(generalTabId, id);
         db.prepare('UPDATE doc_folders SET tab_id = ? WHERE tab_id = ?').run(generalTabId, id);
         db.prepare('UPDATE source_nodes SET tab_id = ? WHERE tab_id = ?').run(generalTabId, id);
+        db.prepare('UPDATE todo_nodes SET tab_id = ? WHERE tab_id = ?').run(generalTabId, id);
       }
     } else {
       db.prepare('DELETE FROM sessions WHERE tab_id = ?').run(id);

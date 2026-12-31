@@ -15,6 +15,7 @@ import {
   setSessionInjectors, setTabInjectors,
 } from '../instructions/injectors';
 import { listDocFolders, parseFolderSnapshots, restoreDocFolders, snapshotDocFolders, type FolderSnapshot } from '../nodes/documents/doc-folders';
+import { parseTodoListSnapshots, restoreTodoLists, snapshotTodoLists, type TodoListSnapshot } from '../nodes/todo-lists';
 import { parseSourceSnapshots, restoreSources, snapshotSources, type SourceSnapshot } from '../nodes/sources';
 import { createAgent as createScheduledAgent, validateAgentInput } from '../automation/scheduled-agents';
 import { CARD_COLORS, CARD_SIZES } from '../nodes/node-style';
@@ -131,6 +132,7 @@ export interface SpaceFile {
   doc_folders?: FolderSnapshot[];
   /** External source nodes (links and notes only). Missing in older files. */
   sources?: SourceSnapshot[];
+  todo_lists?: TodoListSnapshot[];
   scheduled_agents: (Partial<Xy> & {
     key: string; name: string; description: string; instructions: string;
     schedule: { kind: string; intervalMinutes: number | null; time: string | null; days: number[] };
@@ -528,6 +530,7 @@ export async function exportSpace(tabId: string, options: ExportOptions = {}): P
     functions,
     doc_folders: exportedFolders(tabId, keys),
     sources: snapshotSources(tabId, (id) => keys.get(id)),
+    todo_lists: snapshotTodoLists(tabId, (id) => keys.get(id)),
     scheduled_agents: scheduledAgents,
   };
 }
@@ -562,7 +565,7 @@ const key = (value: unknown): string | null => (typeof value === 'string' && /^[
 export interface SpaceFileSummary {
   name: string;
   exported_at: string | null;
-  counts: Record<'sessions' | 'documents' | 'containers' | 'links' | 'flows' | 'hubs' | 'queues' | 'triggers' | 'databases' | 'functions' | 'scheduled_agents' | 'injectors' | 'doc_folders' | 'sources', number>;
+  counts: Record<'sessions' | 'documents' | 'containers' | 'links' | 'flows' | 'hubs' | 'queues' | 'triggers' | 'databases' | 'functions' | 'scheduled_agents' | 'injectors' | 'doc_folders' | 'sources' | 'todo_lists', number>;
   data: { documents: number; functions: number; databases: number; queue_items: number; brief: boolean };
   notes: string[];
 }
@@ -838,6 +841,7 @@ export function readSpaceFile(value: unknown): { file: SpaceFile; notes: string[
     agents, skills, injectors, containers, sessions, links, flows, hubs, queues, triggers, databases, functions,
     doc_folders: parseFolderSnapshots(value.doc_folders),
     sources: parseSourceSnapshots(value.sources),
+    todo_lists: parseTodoListSnapshots(value.todo_lists),
     scheduled_agents: scheduledAgents,
   };
   return { file, notes };
@@ -870,6 +874,7 @@ export function summarizeSpaceFile(value: unknown): SpaceFileSummary {
       injectors: file.injectors?.length ?? 0,
       doc_folders: file.doc_folders?.length ?? 0,
       sources: file.sources?.length ?? 0,
+      todo_lists: file.todo_lists?.length ?? 0,
     },
     data: {
       documents: file.sessions.filter((s) => s.document !== undefined).length,
@@ -915,7 +920,7 @@ function toolSlug(name: string): string {
 const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'latin1');
 
 const PLACE_GAP = 420;
-const POSITIONED_TABLES = ['sessions', 'message_hubs', 'work_queues', 'triggers', 'database_nodes', 'function_nodes', 'scheduled_agents', 'doc_folders', 'source_nodes'];
+const POSITIONED_TABLES = ['sessions', 'message_hubs', 'work_queues', 'triggers', 'database_nodes', 'function_nodes', 'scheduled_agents', 'doc_folders', 'source_nodes', 'todo_nodes'];
 
 /** Move every node of the file so it sits to the right of what the space already shows. */
 function placeBesideSpace(tabId: string, file: SpaceFile): void {
@@ -935,7 +940,7 @@ function placeBesideSpace(tabId: string, file: SpaceFile): void {
     ...file.containers, ...file.sessions, ...file.hubs, ...file.queues, ...file.triggers, ...file.databases, ...file.functions,
   ];
   const agents = file.scheduled_agents.filter((agent): agent is typeof agent & Xy => agent.x !== undefined && agent.y !== undefined);
-  const folders = [...(file.doc_folders ?? []), ...(file.sources ?? [])];
+  const folders = [...(file.doc_folders ?? []), ...(file.sources ?? []), ...(file.todo_lists ?? [])];
   const xs = [...points.map((p) => p.x), ...agents.map((a) => a.x), ...folders.map((f) => f.position_x)];
   const ys = [...points.map((p) => p.y), ...agents.map((a) => a.y), ...folders.map((f) => f.position_y)];
   if (xs.length === 0) return;
@@ -1104,6 +1109,7 @@ export async function importSpace(
     }
     restoreDocFolders(tabId, file.doc_folders ?? [], (key) => ids.get(key));
     restoreSources(tabId, file.sources ?? [], (key) => ids.get(key));
+    restoreTodoLists(tabId, file.todo_lists ?? [], (key) => ids.get(key));
     if (createdInjectors.length > 0) {
       notes.push(`Added ${createdInjectors.length === 1 ? 'an injector' : `${createdInjectors.length} injectors`}: ${createdInjectors.map((name) => `"${name}"`).join(', ')}.`);
     }
